@@ -316,3 +316,9 @@ void* amd64_vmm_virtual_to_physical(void* vaddr) {
 
     return (void*)((pt[pte] & AMD64_PTE_ADDR_MASK_4K) | (va & (VMEM_PAGE_SIZE_SMALL - 1)));
 }
+
+void amd64_vmm_map_new_page_table(void* vtarget, void* ptarget) {
+    ((u64*)vtarget)[511] = ((u64)ptarget & AMD64_PTE_ADDR_MASK_4K) | AMD64_PF_PRESENT | AMD64_PF_READ_WRITE;
+    for (u64 i = ((KERNEL_VIRTUAL_BASE >> 39) & 0x1ffull); i < 511; i++)
+        ((u64*)vtarget)[i] = ((u64*)AMD64_GET_PML4_VIRT())[i];
+}

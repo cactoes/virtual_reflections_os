@@ -55,5 +55,6 @@ bool amd64_vmm_remove_mapping(const void* vaddr, u64 page_size, u64* old_paddr);
 void amd64_vmm_set_use_nx(bool state);
 bool amd64_vmm_get_use_nx();
 void* amd64_vmm_virtual_to_physical(void* vaddr);
+void amd64_vmm_map_new_page_table(void* vtarget, void* ptarget);
 
 #endif // AMD64_VMM_H

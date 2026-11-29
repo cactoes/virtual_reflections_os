@@ -43,5 +43,6 @@ bool vmm_unmap_2mb(const void* vaddr, void* old_paddr);
 bool vmm_unmap_4kb(const void* vaddr, void* old_paddr);
 
 void* vmm_virtual_to_physical(void* vaddr);
+void vmm_map_new_page_table(void* vtarget, void* ptarget);
 
 #endif // VMM_H

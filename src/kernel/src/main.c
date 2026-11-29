@@ -219,9 +219,7 @@ void virtual_kernel_entry(kboot_info_t kboot_info) {
     memzero(user_process_test.page_table, VMEM_PAGE_SIZE_SMALL);
     void* new_page_table_phys = vmm_virtual_to_physical((void*)user_process_test.page_table);
 
-    ((u64*)user_process_test.page_table)[511] = ((u64)new_page_table_phys & AMD64_PTE_ADDR_MASK_4K) | AMD64_PF_PRESENT | AMD64_PF_READ_WRITE;
-    for (u64 i = ((KERNEL_VIRTUAL_BASE >> 39) & 0x1ffull); i < 511; i++)
-        ((u64*)user_process_test.page_table)[i] = ((u64*)AMD64_GET_PML4_VIRT())[i];
+    vmm_map_new_page_table(user_process_test.page_table, new_page_table_phys);
 
     u64 flags = spinlock_lock_irqsave(&user_process_test.lock);
     void* original_page_table = cpu_select_page_table((void*)new_page_table_phys);

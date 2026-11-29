@@ -68,3 +68,10 @@ void* vmm_virtual_to_physical(void* vaddr) {
 #endif
     return nullptr;
 }
+
+void vmm_map_new_page_table(void* vtarget, void* ptarget) {
+#if CPU_ARCHITECTURE == CPU_ARCH_AMD64
+    return amd64_vmm_map_new_page_table(vtarget, ptarget);
+#else
+#endif
+}
