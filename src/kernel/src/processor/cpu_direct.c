@@ -141,6 +141,16 @@ void cpu_kill_all_cores_except(u64 core) {
 #endif
 }
 
+void* cpu_select_page_table(void* new_page_table) {
+#if CPU_ARCHITECTURE == CPU_ARCH_AMD64
+    u64 old_page_table = amd64_read_cr3();
+    amd64_write_cr3((u64)new_page_table);
+    return (void*)old_page_table;
+#else
+    return nullptr;
+#endif
+}
+
 __noreturn
 void cpu_hang() {
 #if CPU_ARCHITECTURE == CPU_ARCH_AMD64

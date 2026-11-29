@@ -49,6 +49,7 @@ cpu_interrupt_handler_t cpu_get_interrupt_handler(u32 line);
 cpu_t* get_current_cpu();
 void cpu_enable_all_cores();
 void cpu_kill_all_cores_except(u64 core);
+void* cpu_select_page_table(void* new_page_table);
 
 __noreturn
 void cpu_hang();
