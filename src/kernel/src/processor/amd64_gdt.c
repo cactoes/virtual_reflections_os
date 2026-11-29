@@ -162,3 +162,7 @@ void amd64_cpu_gdt_init(u64 cpu_index, u64 kernel_rsp) {
     load_tss(AMD64_GDT_INDEX_TO_SELECTOR(GDT_INDEX_TSS, 0));
     reload_kernel_segments(AMD64_GDT_INDEX_TO_SELECTOR(GDT_INDEX_KERNEL_DATA, 0), AMD64_GDT_INDEX_TO_SELECTOR(GDT_INDEX_KERNEL_CODE, 0));
 }
+
+amd64_tss_t* amd64_get_tss_for_cpu(u64 cpu_index) {
+    return &tsses[cpu_index];
+}

@@ -84,5 +84,6 @@ typedef struct __amd64_tss {
 } __packed amd64_tss_t;
 
 void amd64_cpu_gdt_init(u64 cpu_index, u64 kernel_rsp);
+amd64_tss_t* amd64_get_tss_for_cpu(u64 cpu_index);
 
 #endif // AMD64_GDT_H
