@@ -46,15 +46,15 @@ void tlb_invalidate_local(const void* address, bool full) {
 }
 
 static
-void tlb_lock_requests() {
+bool tlb_lock_requests() {
     u64 flags = amd64_read_rflags();
     if (!(flags & AMD64_RFLAGS_IF))
-        tlb_fatal("requires IF=1", 0);
+        return false;
 
     while (true) {
         u32 busy = atomic_xchg32(&tlb_request_lock, 1);
         if (!busy)
-            return;
+            return true;
 
         while (atomic_fetch32(&tlb_request_lock))
             amd64_pause();
@@ -75,7 +75,16 @@ u32 tlb_shootdown(const void* address, bool full) {
         return 0;
     }
 
-    tlb_lock_requests();
+    bool result = tlb_lock_requests();
+    if (!result) {
+        // no lock tlb requests could be gotten
+        // this means that interrupts are disabled
+        // this is okay, since it should only happend when editing a remote page table
+        // so when the scheduler does switch the cr3 gets reloaded & the tlb along with it
+        tlb_invalidate_local(address, full);
+        return 0;
+    }
+
     cpu_t* current = get_current_cpu();
     bool targets[MAX_CPUS] = { false };
     u32 target_count = 0;
