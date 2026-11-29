@@ -13,6 +13,9 @@
 #include "io/kterminal.h"
 #include "filesystem/vfs.h"
 #include "filesystem/initramfs.h"
+#include "libmem.h"
+
+#include "processor/amd64_vmm.h"
 
 typedef struct __splash_image {
     u64 width, height;
@@ -133,7 +136,7 @@ void idle_thread_entry() {
 __noreturn
 void virtual_core_entry(cpu_t* core) {
     vthread_t idle_thread;
-    vthread_create(nullptr, idle_thread_entry, &idle_thread);
+    vthread_create_kernel(nullptr, idle_thread_entry, &idle_thread);
 
     vthread_t boot_thread;
     vthread_scheduler_init_local(&boot_thread, &idle_thread);
@@ -184,7 +187,7 @@ void virtual_kernel_entry(kboot_info_t kboot_info) {
     (void)vthread_scheduler_init();
 
     vthread_t idle_thread;
-    (void)vthread_create(nullptr, idle_thread_entry, &idle_thread);
+    (void)vthread_create_kernel(nullptr, idle_thread_entry, &idle_thread);
 
     vthread_t boot_thread;
     (void)vthread_scheduler_init_local(&boot_thread, &idle_thread);
@@ -209,6 +212,27 @@ void virtual_kernel_entry(kboot_info_t kboot_info) {
 
     // initial setup is done so we can kickoff the other cores if we have them
     cpu_enable_all_cores();
+
+    process_t user_process_test;
+    user_process_test.id = 0;
+    user_process_test.page_table = kalloc_aligned(VMEM_PAGE_SIZE_SMALL, VMEM_PAGE_SIZE_SMALL);
+    memzero(user_process_test.page_table, VMEM_PAGE_SIZE_SMALL);
+    void* new_page_table_phys = vmm_virtual_to_physical((void*)user_process_test.page_table);
+
+    ((u64*)user_process_test.page_table)[511] = ((u64)new_page_table_phys & AMD64_PTE_ADDR_MASK_4K) | AMD64_PF_PRESENT | AMD64_PF_READ_WRITE;
+    for (u64 i = ((KERNEL_VIRTUAL_BASE >> 39) & 0x1ffull); i < 511; i++)
+        ((u64*)user_process_test.page_table)[i] = ((u64*)AMD64_GET_PML4_VIRT())[i];
+
+    u64 flags = spinlock_lock_irqsave(&user_process_test.lock);
+    void* original_page_table = cpu_select_page_table((void*)new_page_table_phys);
+    virtual_heap_create((void*)USER_SPACE_HEAP_BASE, (void*)USER_SPACE_HEAP_END, VMEM_PAGE_SIZE_LARGE, &user_process_test.user_heap, VMEM_USER_DATA | VMEM_EXEC);
+    (void)cpu_select_page_table(original_page_table);
+    spinlock_unlock_irqrestore(&user_process_test.lock, flags);
+
+    vthread_t user_thread;
+    vthread_create_user(&user_process_test, nullptr, &user_thread);
+
+    vthread_enqueue(&user_thread);
 
     // TODO @since 27/11/2026 -- 23:55
     // setup (usermode) processes
