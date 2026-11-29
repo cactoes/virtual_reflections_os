@@ -102,5 +102,6 @@ void amd64_cpu_idt_load();
 const char* amd64_exception_to_text(u64 code);
 
 u64* amd64_insert_kernel_trap_frame(u64* stack_top, void* entry);
+u64* amd64_insert_user_trap_frame(u64* kernel_stack_top, u64* user_stack_top, void* entry, void* remote_entry);
 
 #endif // AMD64_INTERRUPT_H

@@ -178,3 +178,33 @@ u64* amd64_insert_kernel_trap_frame(u64* stack_top, void* entry) {
 
     return stack_top;
 }
+
+u64* amd64_insert_user_trap_frame(u64* kernel_stack_top, u64* user_stack_top, void* entry, void* remote_entry) {
+    u64* stack_top = kernel_stack_top;
+
+    *(--user_stack_top) = 0;
+    const u64 thread_rsp = (u64)user_stack_top;
+
+    *(--stack_top) = AMD64_GDT_INDEX_TO_SELECTOR(GDT_INDEX_USER_DATA, 3);
+    *(--stack_top) = thread_rsp;
+    *(--stack_top) = AMD64_RFLAGS_IF | AMD64_RFLAGS_RES;
+    *(--stack_top) = AMD64_GDT_INDEX_TO_SELECTOR(GDT_INDEX_USER_CODE, 3);
+    *(--stack_top) = (u64)entry;
+
+    // remote_entry
+
+    *(--stack_top) = 0;
+    *(--stack_top) = 0;
+
+    *(--stack_top) = 0;
+    *(--stack_top) = 0;
+    *(--stack_top) = 0;
+    *(--stack_top) = 0;
+    *(--stack_top) = 0;
+    *(--stack_top) = (u64)remote_entry;
+
+    for (u32 i = 0; i < 9; i++)
+        *(--stack_top) = 0;
+
+    return stack_top;
+}
