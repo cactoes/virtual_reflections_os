@@ -280,3 +280,39 @@ void amd64_vmm_set_use_nx(bool state) {
 bool amd64_vmm_get_use_nx() {
     return use_nx;
 }
+
+void* amd64_vmm_virtual_to_physical(void* vaddr) {
+    const u64 va = (u64)vaddr;
+
+    if ((va >> 47) != 0 && (va >> 47) != 0x1ffffull)
+        return nullptr;
+
+    const u64 pml4e = AMD64_KPAGING_GET_PE(va, 39);
+    const u64 pdpe = AMD64_KPAGING_GET_PE(va, 30);
+    const u64 pde = AMD64_KPAGING_GET_PE(va, 21);
+    const u64 pte = AMD64_KPAGING_GET_PE(va, 12);
+
+    u64* pml4 = AMD64_GET_PML4_VIRT();
+    if (!AMD64_KPAGING_CHECK_ENTRY(pml4, pml4e))
+        return nullptr;
+
+    u64* pdpt = AMD64_GET_PDPT_VIRT(pml4e);
+    if (!AMD64_KPAGING_CHECK_ENTRY(pdpt, pdpe))
+        return nullptr;
+
+    if (pdpt[pdpe] & AMD64_PTE_HUGE)
+        return (void*)((pdpt[pdpe] & AMD64_PTE_ADDR_MASK_1G) | (va & (VMEM_PAGE_SIZE_HUGE - 1)));
+
+    u64* pd = AMD64_GET_PDT_VIRT(pml4e, pdpe);
+    if (!AMD64_KPAGING_CHECK_ENTRY(pd, pde))
+        return nullptr;
+
+    if (pd[pde] & AMD64_PTE_HUGE)
+        return (void*)((pd[pde] & AMD64_PTE_ADDR_MASK_2M) | (va & (VMEM_PAGE_SIZE_LARGE - 1)));
+
+    u64* pt = AMD64_GET_PT_VIRT(pml4e, pdpe, pde);
+    if (!AMD64_KPAGING_CHECK_ENTRY(pt, pte))
+        return nullptr;
+
+    return (void*)((pt[pte] & AMD64_PTE_ADDR_MASK_4K) | (va & (VMEM_PAGE_SIZE_SMALL - 1)));
+}
