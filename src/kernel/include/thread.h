@@ -24,6 +24,11 @@ typedef enum __vthread_state {
     VTHREAD_ZOMBIE
 } vthread_state_t;
 
+typedef enum __thread_context_type {
+    VTHREAD_CONTEXT_KERNEL = 0,
+    VTHREAD_CONTEXT_USER
+} thread_context_type_t;
+
 typedef struct __vthread {
     vthread_handle_t handle;
     vthread_state_t state;
@@ -34,6 +39,11 @@ typedef struct __vthread {
     void* stack_top;
     void* context;
     void* entry;
+
+    thread_context_type_t context_type;
+    // if context == kernel these 2 will be valid
+    void* kernel_stack_base;
+    void* kernel_stack_top;
 
     struct __vthread* next;
 } vthread_t;
@@ -49,6 +59,7 @@ bool vthread_enqueue(vthread_t* thread);
 
 void* vthread_schedule(void* frame);
 bool vthread_scheduler_init_local(vthread_t* initial_thread, vthread_t* idle_thread);
-bool vthread_create(process_t* process, void* entry, vthread_t* vthread);
+bool vthread_create_kernel(process_t* process, void* entry, vthread_t* vthread);
+bool vthread_create_user(process_t* process, void* entry, vthread_t* vthread);
 
 #endif // THREAD_H

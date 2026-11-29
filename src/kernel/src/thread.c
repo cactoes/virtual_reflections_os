@@ -2,12 +2,16 @@
 #include "memory/vmm.h"
 #include "libmem.h"
 #include "processor/cpu_direct.h"
-#include "memory/generic.h"
 #include "sync/spinlock.h"
+#include "memory/generic.h"
 #include "io/debug.h"
+#include "libdef.h"
 
 #if CPU_ARCHITECTURE == CPU_ARCH_AMD64
 #include "processor/amd64_interrupt.h"
+#include "processor/amd64_linker.h"
+#include "processor/amd64_cpu.h"
+#include "processor/amd64_gdt.h"
 #endif
 
 static vthread_queue_t ready_queue;
@@ -17,6 +21,43 @@ static bool scheduler_initialized;
 static vthread_t* current_vthread[MAX_CPUS];
 static vthread_t* idle_vthread[MAX_CPUS];
 static bool scheduler_cpu_initialized[MAX_CPUS];
+
+// this functions gets mapped into user space
+// so DONT use any external mappings
+__noreturn
+static
+__section_userstub
+void vthread_user_entry(i64(*entry)(void)) {
+    // call syscall THREAD EXIT instead later
+
+    i64 result = 0;
+    if (entry)
+        result = entry();
+
+    result;
+
+    while (true)
+        ;
+}
+
+__noreturn
+static
+void vthread_exit_current(vthread_t* thread) {
+    const u64 flags = spinlock_lock_irqsave(&scheduler_lock);
+    thread->state = VTHREAD_ZOMBIE;
+    spinlock_unlock_irqrestore(&scheduler_lock, flags);
+
+    for (;;)
+        cpu_idle();
+}
+
+static
+void vthread_kernel_entry() {
+    cpu_t* cpu =  get_current_cpu();
+    vthread_t* thread = current_vthread[cpu->id];
+    ((void(*)())thread->entry)();
+    vthread_exit_current(thread);
+}
 
 static
 void vthread_queue_push(vthread_queue_t* queue, vthread_t* thread) {
@@ -154,11 +195,26 @@ void* vthread_schedule(void* frame) {
     current_vthread[cpu_index] = next;
 
     void* next_context = next->context;
+
+#if CPU_ARCHITECTURE == CPU_ARCH_AMD64
+    const u64 page_table_target = next->process ? (u64)vmm_virtual_to_physical(next->process->page_table) : amd64_read_cr3();
+    const u64 kstack_top = (u64)next->kernel_stack_top;
+
+    cpu->kernel_rsp = kstack_top;
+    amd64_get_tss_for_cpu(cpu->id)->rsp[0] = kstack_top;
+
+    amd64_write_cr3(page_table_target);
+#else
+#endif
+
+    // TODO @since 29/11/2026 -- 23:00
+    // tls
+
     spinlock_unlock_irqrestore(&scheduler_lock, flags);
     return next_context;
 }
 
-bool vthread_create(process_t* process, void* entry, vthread_t* vthread) {
+bool vthread_create_kernel(process_t* process, void* entry, vthread_t* vthread) {
     void* stack_base = kalloc_aligned(VTHREAD_STACK_SIZE, 16);
     if (!stack_base)
         return false;
@@ -168,7 +224,7 @@ bool vthread_create(process_t* process, void* entry, vthread_t* vthread) {
     u64* top = (u64*)((u64)stack_base + VTHREAD_STACK_SIZE);
 
 #if CPU_ARCHITECTURE == CPU_ARCH_AMD64
-    u64* sp = amd64_insert_kernel_trap_frame(top, entry);
+    u64* sp = amd64_insert_kernel_trap_frame(top, vthread_kernel_entry);
 #else
     u64* sp = top;
 #endif
@@ -180,7 +236,66 @@ bool vthread_create(process_t* process, void* entry, vthread_t* vthread) {
     vthread->entry = entry;
     vthread->context = sp;
     vthread->stack_base = stack_base;
-    vthread->stack_top = (void*)((u64)stack_base + VTHREAD_STACK_SIZE);
+    vthread->stack_top = (void*)top;
+    vthread->context_type = VTHREAD_CONTEXT_KERNEL;
+
+    return true;
+}
+
+bool vthread_create_user(process_t* process, void* entry, vthread_t* vthread) {
+    void* kernel_stack_base = kalloc_aligned(VTHREAD_STACK_SIZE, 16);
+    if (!kernel_stack_base)
+        return false;
+
+    memzero(kernel_stack_base, VTHREAD_STACK_SIZE);
+
+    u64 flags = spinlock_lock_irqsave(&process->lock);
+    void* page_table_phys = vmm_virtual_to_physical((void*)process->page_table);
+
+    void* original_page_table = cpu_select_page_table(page_table_phys);
+    void* user_stack_base = virtual_alloc_aligned(&process->user_heap, VTHREAD_STACK_SIZE, 16);
+    if (!user_stack_base) {
+        kfree(kernel_stack_base);
+        return false;
+    }
+    memzero(user_stack_base, VTHREAD_STACK_SIZE);
+
+#if CPU_ARCHITECTURE == CPU_ARCH_AMD64
+    if (!vmm_map_4kb((void*)USER_SPACE_STUBS_START, (void*)LNK_USERSTUB_START_PHYS, VMEM_USER_CODE)) {
+        virtual_free(&process->user_heap, user_stack_base);
+        kfree(kernel_stack_base);
+        return false;
+    }
+#else
+#endif
+
+    u64* kernel_stack_top = (u64*)((u64)kernel_stack_base + VTHREAD_STACK_SIZE);
+    u64* user_stack_top = (u64*)((u64)user_stack_base + VTHREAD_STACK_SIZE);
+
+#if CPU_ARCHITECTURE == CPU_ARCH_AMD64
+    const u64 stub_offset =
+        (u64)KERNEL_VIRT_TO_PHYS(vthread_user_entry) -
+        (u64)LNK_USERSTUB_START_PHYS;
+
+    u64* sp = amd64_insert_user_trap_frame(kernel_stack_top, user_stack_top, (void*)((u64)USER_SPACE_STUBS_START + stub_offset), entry);
+#else
+    u64* sp = user_stack_top;
+#endif
+
+    (void)cpu_select_page_table(original_page_table);
+    spinlock_unlock_irqrestore(&process->lock, flags);
+
+    memzero(vthread, sizeof(vthread_t));
+    vthread->handle = (vthread_handle_t)vthread;
+    vthread->state = VTHREAD_UNKNOWN;
+    vthread->process = process;
+    vthread->entry = entry;
+    vthread->context = sp;
+    vthread->stack_base = user_stack_top;
+    vthread->stack_top = (void*)user_stack_top;
+    vthread->context_type = VTHREAD_CONTEXT_USER;
+    vthread->kernel_stack_base = kernel_stack_base;
+    vthread->kernel_stack_top = kernel_stack_top;
 
     return true;
 }
