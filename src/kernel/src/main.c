@@ -176,27 +176,27 @@ void virtual_kernel_entry(kboot_info_t kboot_info) {
     void* framebuffer_start = (void*)(kboot_info.framebuffer.physical_address & ~(PMM_PAGE_SIZE - 1));
     pmm_reserve_range(framebuffer_start, framebuffer_page_count);
 
-    kmmio_bind((void*)KERNEL_MMIO_BASE, (void*)KERNEL_MMIO_END);
-    kmem_bind((void*)KERNEL_HEAP_BASE, (void*)KERNEL_HEAP_END, VMEM_PAGE_SIZE_LARGE);
+    (void)kmmio_bind((void*)KERNEL_MMIO_BASE, (void*)KERNEL_MMIO_END);
+    (void)kmem_bind((void*)KERNEL_HEAP_BASE, (void*)KERNEL_HEAP_END, VMEM_PAGE_SIZE_LARGE);
 
     boot_cpu_init(&kboot_info);
 
-    vthread_scheduler_init();
+    (void)vthread_scheduler_init();
 
     vthread_t idle_thread;
-    vthread_create(nullptr, idle_thread_entry, &idle_thread);
+    (void)vthread_create(nullptr, idle_thread_entry, &idle_thread);
 
     vthread_t boot_thread;
-    vthread_scheduler_init_local(&boot_thread, &idle_thread);
+    (void)vthread_scheduler_init_local(&boot_thread, &idle_thread);
 
-    (void*)load_ramfs(&kboot_info);
+    (void)load_ramfs(&kboot_info);
 
-    framebuffer_init(&kboot_info.framebuffer, nullptr);
+    (void)framebuffer_init(&kboot_info.framebuffer, nullptr);
     framebuffer_clear(0x000000);
     framebuffer_present();
 
     kterminal_t kterm;
-    kterm_init(&kterm);
+    (void)kterm_init(&kterm);
     kterm_bind(&kterm);
 
     kterm_printf("[\x1b[90msystem\x1b[0m]: initramfs ready\n");
