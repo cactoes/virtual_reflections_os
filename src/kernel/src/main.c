@@ -60,6 +60,33 @@ bool load_splash(const char* path, splash_image_t* splash_image) {
 }
 
 static
+void print_motd() {
+    vfs_file_t* pfile;
+    if (!vfs_open("/etc/motd", VFS_OP_READ, &pfile))
+        return;
+
+    u64 file_size = vfs_get_size(pfile);
+    if (file_size == 0)
+        return;
+
+    char* motd = kalloc(file_size + 1);
+    if (!motd)
+        return;
+
+    u64 size = vfs_read(pfile, motd, file_size);
+    if (size != file_size)
+        return;
+
+    motd[size] = '\0';
+
+    vfs_close(pfile);
+
+    kterm_printf("[\x1b[90msystem\x1b[0m (motd)]: %s\n", motd);
+
+    kfree(motd);
+}
+
+static
 void start_render_splash_loop(splash_image_t* splash_image) {
     const i64 x = ((i64)framebuffer_width() - (i64)splash_image->width) / 2;
     const i64 y = ((i64)framebuffer_height() - (i64)splash_image->height) / 2;
@@ -237,6 +264,8 @@ void virtual_kernel_entry(kboot_info_t kboot_info) {
     //   -> mounting it & launching a usermode process on /sbin/init
     // setup drivers: networking, storage, i/o
     // setup other more software related code: nic, i/o etc
+
+    print_motd();
 
     splash_image_t splash_image;
     if (load_splash("/etc/splash.bin", &splash_image))

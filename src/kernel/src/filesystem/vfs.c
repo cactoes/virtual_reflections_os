@@ -203,10 +203,10 @@ u64 vfs_write(vfs_file_t* file, const void* buffer, u64 size) {
 u64 vfs_get_size(vfs_file_t* file) {
     const vfs_inode_t* inode = file->dentry->inode;
     if (inode->type == VFS_TYPE_DIR)
-        return false;
+        return 0;
 
     if (inode->type != VFS_TYPE_FILE)
-        return false;
+        return 0;
 
     return inode->size;
 }
