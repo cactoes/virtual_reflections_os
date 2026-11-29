@@ -127,6 +127,16 @@ u64 amd64_read_cr3() {
 }
 
 static inline
+void amd64_write_cr3(u64 value) {
+    __asm__ volatile (
+        "mov %0, %%cr3"
+        :
+        : "r"(value)
+        : "memory"
+    );
+}
+
+static inline
 void amd64_reload_cr3() {
     u64 cr3;
     __asm__ volatile (
