@@ -34,6 +34,8 @@ struct __cpu {
     u32 online;
     u32 start;
 
+    struct __vthread* current_thread;
+
 #if CPU_ARCHITECTURE == CPU_ARCH_AMD64
     u32 lapic_id;
     u32 ipi_ping_count;

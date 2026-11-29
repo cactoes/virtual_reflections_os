@@ -34,10 +34,24 @@ void vthread_user_entry(i64(*entry)(void)) {
     if (entry)
         result = entry();
 
-    result;
+    (void)result;
+
+#if CPU_ARCHITECTURE == CPU_ARCH_AMD64
+    // call syscall thread exit
+    __asm__ volatile (
+        "mov $1, %%eax\n\t"
+        "syscall"
+        :
+        :
+        : "rax", "rcx", "r11", "memory", "cc"
+    );
 
     while (true)
+        __asm__ volatile ("pause" ::: "memory");
+#else
+    while (true)
         ;
+#endif
 }
 
 __noreturn
@@ -53,7 +67,7 @@ void vthread_exit_current(vthread_t* thread) {
 
 static
 void vthread_kernel_entry() {
-    cpu_t* cpu =  get_current_cpu();
+    cpu_t* cpu = get_current_cpu();
     vthread_t* thread = current_vthread[cpu->id];
     ((void(*)())thread->entry)();
     vthread_exit_current(thread);
@@ -210,6 +224,8 @@ void* vthread_schedule(void* frame) {
     // TODO @since 29/11/2026 -- 23:00
     // tls
 
+    cpu->current_thread = next;
+
     spinlock_unlock_irqrestore(&scheduler_lock, flags);
     return next_context;
 }
@@ -242,7 +258,7 @@ bool vthread_create_kernel(process_t* process, void* entry, vthread_t* vthread) 
     return true;
 }
 
-bool vthread_create_user(process_t* process, void* entry, vthread_t* vthread) {
+bool vthread_create_user(process_t* process, i64(*entry)(void), vthread_t* vthread) {
     void* kernel_stack_base = kalloc_aligned(VTHREAD_STACK_SIZE, 16);
     if (!kernel_stack_base)
         return false;
