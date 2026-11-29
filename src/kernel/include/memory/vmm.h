@@ -8,7 +8,7 @@
 #ifndef VMM_H
 #define VMM_H
 
-#define VMEM_PAGE_SIZE_SMALL          0x1000
+#define VMEM_PAGE_SIZE_SMALL    0x1000
 #define VMEM_PAGE_SIZE_LARGE    0x200000
 #define VMEM_PAGE_SIZE_HUGE     0x40000000
 
@@ -41,5 +41,7 @@ bool vmm_map_4kb(const void* vaddr, const void* paddr, u64 flags);
 bool vmm_unmap_1gb(const void* vaddr, void* old_paddr);
 bool vmm_unmap_2mb(const void* vaddr, void* old_paddr);
 bool vmm_unmap_4kb(const void* vaddr, void* old_paddr);
+
+void* vmm_virtual_to_physical(void* vaddr);
 
 #endif // VMM_H

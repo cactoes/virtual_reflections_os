@@ -60,3 +60,11 @@ bool vmm_unmap_4kb(const void* vaddr, void* old_paddr) {
 #endif
     return false;
 }
+
+void* vmm_virtual_to_physical(void* vaddr) {
+#if CPU_ARCHITECTURE == CPU_ARCH_AMD64
+    return amd64_vmm_virtual_to_physical(vaddr);
+#else
+#endif
+    return nullptr;
+}
