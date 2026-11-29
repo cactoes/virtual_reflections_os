@@ -60,22 +60,22 @@ bool load_splash(const char* path, splash_image_t* splash_image) {
 }
 
 static
-void print_motd() {
+bool print_motd() {
     vfs_file_t* pfile;
     if (!vfs_open("/etc/motd", VFS_OP_READ, &pfile))
-        return;
+        return false;
 
     u64 file_size = vfs_get_size(pfile);
     if (file_size == 0)
-        return;
+        return false;
 
     char* motd = kalloc(file_size + 1);
     if (!motd)
-        return;
+        return false;
 
     u64 size = vfs_read(pfile, motd, file_size);
     if (size != file_size)
-        return;
+        return false;
 
     motd[size] = '\0';
 
@@ -84,6 +84,8 @@ void print_motd() {
     kterm_printf("[\x1b[90msystem\x1b[0m (motd)]: %s\n", motd);
 
     kfree(motd);
+
+    return true;
 }
 
 static
@@ -265,7 +267,8 @@ void virtual_kernel_entry(kboot_info_t kboot_info) {
     // setup drivers: networking, storage, i/o
     // setup other more software related code: nic, i/o etc
 
-    print_motd();
+    if (!print_motd())
+        kterm_printf("[\x1b[90msystem\x1b[0m]: failed to load motd\n", buffer);
 
     splash_image_t splash_image;
     if (load_splash("/etc/splash.bin", &splash_image))
