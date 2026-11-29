@@ -15,8 +15,6 @@
 #include "filesystem/initramfs.h"
 #include "libmem.h"
 
-#include "processor/amd64_vmm.h"
-
 typedef struct __splash_image {
     u64 width, height;
     u8* data;
@@ -233,9 +231,10 @@ void virtual_kernel_entry(kboot_info_t kboot_info) {
     vthread_enqueue(&user_thread);
 
     // TODO @since 27/11/2026 -- 23:55
-    // setup (usermode) processes
-    // setup other filsystems / block device drivers
     // setup pcie
+    // setup other filsystems / block device drivers
+    //  -> finding our actual root device
+    //   -> mounting it & launching a usermode process on /sbin/init
     // setup drivers: networking, storage, i/o
     // setup other more software related code: nic, i/o etc
 

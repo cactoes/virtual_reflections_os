@@ -3,14 +3,19 @@
 #include "processor/cpu_direct.h"
 #include "processor/amd64_cpu.h"
 #include "processor/amd64_msr.h"
+#include "syscall.h"
 
 // forward declare since its defined in the asm
 void amd64_syscall_stub();
 
 u64 amd64_syscall_dispatch(syscall_frame_t* frame) {
-    // TODO @since 22/11/2026 -- 18:14
-    // dispatch actuall syscall
-    return 0;
+    return syscall_dispatch(frame->rax,
+        (void*)frame->rdi,
+        (void*)frame->rsi,
+        (void*)frame->rdx,
+        (void*)frame->r10,
+        (void*)frame->r8,
+        (void*)frame->r9);
 }
 
 void amd64_init_syscall(struct __cpu* cpu) {
