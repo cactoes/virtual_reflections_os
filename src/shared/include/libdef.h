@@ -20,6 +20,7 @@
 #define __section_noinline_bss          __attribute__((section(".bss"), noinline))
 #define __section_noinline_boot_text    __attribute__((section(".boot.text"), noinline))
 #define __section_noinline_boot_bss     __attribute__((section(".boot.bss"), noinline))
+#define __section_userstub              __attribute__((section(".userstub"), used, noinline))
 
 #define __section_boot_bss_4k           __attribute__((section(".boot.bss"), aligned(4096)))
 #define __align_packed(n)               __attribute__((aligned(n), packed))

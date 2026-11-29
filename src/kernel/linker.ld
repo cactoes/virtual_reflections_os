@@ -63,6 +63,16 @@ SECTIONS {
         __lnk_bss_end = .;
     }
 
+    .userstub ALIGN(0x1000) : AT(ADDR(.userstub) - KERNEL_VIRTUAL_BASE) ALIGN(4K)
+    {
+        __lnk_userstub_start = .;
+        KEEP(*(.userstub))
+        __lnk_userstub_end = .;
+        . = ALIGN(0x1000);
+    }
+
+    __lnk_userstub_start_phys = LOADADDR(.userstub);
+
     /* exports */
     __lnk_bss_size              = __lnk_bss_end - __lnk_bss_start;
     __lnk_kernel_end_virtual    = .;
@@ -70,6 +80,7 @@ SECTIONS {
 
     /* checks */
     ASSERT(__lnk_kernel_end_physical <= BOOT_IDENTITY_LIMIT, "kernel too big (1gb max)")
+    ASSERT((__lnk_userstub_end - __lnk_userstub_start) <= 0x1000, "user stub exceeds one page")
 
     /DISCARD/ : {
         *(.fini_array*)
