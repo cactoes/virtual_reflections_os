@@ -17,6 +17,7 @@
 
 #include "driver/nvme.h"
 #include "filesystem/iso9660.h"
+#include "filesystem/fat32.h"
 
 typedef struct __splash_image {
     u64 width, height;
