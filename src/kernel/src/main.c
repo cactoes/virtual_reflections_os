@@ -15,6 +15,7 @@
 #include "filesystem/initramfs.h"
 #include "pcie.h"
 
+#include "driver/nvme.h"
 #include "filesystem/iso9660.h"
 
 typedef struct __splash_image {
@@ -246,18 +247,48 @@ void virtual_kernel_entry(kboot_info_t kboot_info) {
     // initial setup is done so we can kickoff the other cores if we have them
     cpu_enable_all_cores();
 
-    {
-        // block_device_t nvme_block_device;
+    // for (u64 i = 0; i < pci_devices.size; i++) {
+    //     const pci_device_t* device = (const pci_device_t*)dynamic_array_get(&pci_devices, i);
+    //     if (!is_nvme_device(device))
+    //         continue;
 
-        // if (vfs_mkdir("/mnt") && vfs_mkdir("/mnt/cdrom")) {
-        //     vfs_superblock_t* sb = nullptr;
-        //     if (iso9660_create(&nvme_block_device, &sb)) {
-        //         if (!vfs_mount("/mnt/cdrom", sb)) {
-        //             iso9660_destroy_unmounted(sb);
-        //         }
-        //     }
-        // }
-    }
+
+    //     nvme_driver_ctx_t nvme = { 0 };
+    //     nvme_device_t disk = { 0 };
+
+    //     if (!nvme_device_init(device, &nvme) ||
+    //         !nvme_io_init(&nvme) ||
+    //         !nvme_namespace_init(&nvme, 0, &disk)) {
+
+    //         kterm_printf("NVMe initialization failed\n");
+
+    //     } else if ((vfs_resolve("/mnt") || vfs_mkdir("/mnt")) && (vfs_resolve("/mnt/cdrom") || vfs_mkdir("/mnt/cdrom"))) {
+
+    //         vfs_superblock_t* sb = nullptr;
+
+    //         if (!iso9660_create(&disk.block, &sb)) {
+    //             kterm_printf("No readable ISO9660 filesystem on this namespace\n");
+
+    //         } else if (!vfs_mount("/mnt/cdrom", sb)) {
+    //             iso9660_destroy_unmounted(sb);
+    //             kterm_printf("ISO9660 mount failed\n");
+
+    //         } else {
+    //             vfs_file_t* pfile = nullptr;
+
+    //             if (vfs_open("/mnt/cdrom/boot/LIVEMEDIA", VFS_OP_READ, &pfile)) {
+    //                 char boot_id[33] = {0};
+    //                 u64 size = vfs_read(pfile, boot_id, sizeof(boot_id) - 1);
+    //                 boot_id[size] = '\0';
+
+    //                 kterm_printf("LIVEMEDIA: %s\n", boot_id);
+    //                 vfs_close(pfile);
+    //             } else {
+    //                 kterm_printf("LIVEMEDIA not found\n");
+    //             }
+    //         }
+    //     }
+    // }
 
     // TODO @since 27/11/2026 -- 23:55
     // setup pcie

@@ -25,11 +25,25 @@
 #define PCI_COMMAND             0x4
 #define PCI_CMD_MMIO            (1 << 1)
 #define PCI_CMD_BUS_MASTERING   (1 << 2)
+#define PCI_CMD_IO_ENABLE        (1u << 0)
+#define PCI_CMD_INTX_DISABLE     (1u << 10)
 
 #define PCI_BAR_IO_REGION    (1 << 0)
 
 #define PCI_CFG_VENDOR_DEVICE_ID    0
 #define PCI_CFG_CLASS_INFO          8
+
+#define PCI_STATUS_CAP_LIST      (1u << 20)
+
+#define PCI_CAP_PTR                 0x34u
+#define PCI_CAP_ID_MSI              0x05u
+#define PCI_CAP_ID_MSIX             0x11u
+
+#define PCI_MSI_ENABLE           (1u << 16)
+#define PCI_MSIX_ENABLE          (1u << 31)
+#define PCI_MSIX_FUNCTION_MASK   (1u << 30)
+
+#define PCI_CONFIG_INVALID       ((u32)-1)
 
 #include "libtype.h"
 #include "libarray.h"
