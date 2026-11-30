@@ -8,6 +8,7 @@
 
 static virtual_heap_t virtual_kernel_heap;
 static virtual_heap_t virtual_kernel_mmio_heap;
+static virtual_dma_t kernel_dma;
 
 static
 u64 pick_page_size(u64 vaddr, u64 remaining) {
@@ -795,8 +796,284 @@ bool virtual_mmio_unmap(virtual_heap_t* mmio, void* ptr) {
     return virtual_free(mmio, base);
 }
 
+static
+bool dma_thread_context() {
+    u64 flags;
+    __asm__ volatile("pushfq; popq %0" : "=r"(flags) : : "memory");
+    return (flags & (1ull << 9)) != 0;
+}
+
+static
+bool power_of_two(u64 value) {
+    return value && !(value & (value - 1));
+}
+
+static
+bool round_up_checked(u64 value, u64 alignment, u64* out) {
+    const u64 padding = (0ull - value) & (alignment - 1);
+    if (padding > DMA_LIMIT_ANY - value)
+        return false;
+
+    *out = value + padding;
+    return true;
+}
+
+static
+bool find_range(virtual_dma_t* dma, u64 size, u64 alignment, u64* address, virtual_dma_record_t** previous) {
+    u64 candidate = dma->start;
+    virtual_dma_record_t* prev = nullptr;
+    for (virtual_dma_record_t* record = dma->allocations; record; record = record->next) {
+        u64 aligned;
+        if (!round_up_checked(candidate, alignment, &aligned))
+            return false;
+
+        if (aligned <= record->cpu && size <= record->cpu - aligned) {
+            *address = aligned;
+            *previous = prev;
+            return true;
+        }
+
+        candidate = record->cpu + record->mapped_size;
+        prev = record;
+    }
+
+    u64 aligned;
+    if (!round_up_checked(candidate, alignment, &aligned) || aligned > dma->limit || size > dma->limit - aligned)
+        return false;
+
+    *address = aligned;
+    *previous = prev;
+    return true;
+}
+
+static
+void insert_record(virtual_dma_t* dma, virtual_dma_record_t* previous, virtual_dma_record_t* record) {
+    record->next = previous ? previous->next : dma->allocations;
+
+    if (previous)
+        previous->next = record;
+    else
+        dma->allocations = record;
+}
+
+static
+bool map_record(const virtual_dma_record_t* record, u64 flags, u64* mapped) {
+    *mapped = 0;
+    while (*mapped < record->mapped_size) {
+        void* va = (void*)(record->cpu + *mapped);
+        void* pa = (void*)(record->physical + *mapped);
+        bool ok = record->page_size == DMA_PAGE_2M ? vmm_map_2mb(va, pa, flags) : vmm_map_4kb(va, pa, flags);
+
+        if (!ok)
+            return false;
+
+        *mapped += record->page_size;
+    }
+
+    return true;
+}
+
+static bool unmap_record(const virtual_dma_record_t* record, u64 mapped) {
+    bool ok = true;
+    while (mapped) {
+        mapped -= record->page_size;
+        u64 old_physical = 0;
+        void* va = (void*)(record->cpu + mapped);
+        bool removed = record->page_size == DMA_PAGE_2M ? vmm_unmap_2mb(va, &old_physical) : vmm_unmap_4kb(va, &old_physical);
+        if (!removed || old_physical != record->physical + mapped)
+            ok = false;
+    }
+
+    return ok;
+}
+
+static
+bool mappings_match(const virtual_dma_record_t* record) {
+    for (u64 offset = 0; offset < record->mapped_size; offset += record->page_size) {
+        if ((u64)vmm_virtual_to_physical((void*)(record->cpu + offset)) != record->physical + offset)
+            return false;
+    }
+
+    return true;
+}
+
+bool virtual_dma_create(virtual_dma_t* dma, void* start, void* limit, u64 flags) {
+    const u64 first = (u64)start, end = (u64)limit;
+    const u64 allowed = VMEM_WRITE | VMEM_GLOBAL | VMEM_CACHE_MASK;
+    if (first >= end || (first & (DMA_PAGE_4K - 1)) || (end & (DMA_PAGE_4K - 1)) ||
+        (first >> 47) != 0x1ffffull || ((end - 1) >> 47) != 0x1ffffull ||
+        !(flags & VMEM_WRITE) || (flags & ~allowed))
+        return false;
+
+    memzero(dma, sizeof(*dma));
+    dma->start = first;
+    dma->limit = end;
+    dma->mapping_flags = flags;
+    dma->next_id = 1;
+    dma->initialized = true;
+    return true;
+}
+
+bool virtual_dma_alloc(virtual_dma_t* dma, u64 size, u64 alignment, u64 mapping_page_size, u64 max_dma_address, dma_buffer_t* out) {
+    if (out->_id || !dma_thread_context() || !size || !power_of_two(alignment) || (mapping_page_size != DMA_PAGE_4K && mapping_page_size != DMA_PAGE_2M))
+        return false;
+
+    memzero(out, sizeof(*out));
+    if (alignment < mapping_page_size)
+        alignment = mapping_page_size;
+
+    u64 mapped_size;
+    if (!round_up_checked(size, mapping_page_size, &mapped_size) || mapped_size > dma->limit - dma->start)
+        return false;
+
+    const u64 page_count = mapped_size / PMM_PAGE_SIZE;
+
+    virtual_dma_record_t* record = kalloc(sizeof(*record));
+    if (!record)
+        return false;
+
+    void* physical = pmm_alloc_pages_aligned(page_count, alignment);
+    if (!physical) {
+        kfree(record);
+        return false;
+    }
+
+    const u64 pa = (u64)physical;
+    if ((pa & (alignment - 1)) || pa > max_dma_address || mapped_size - 1 > max_dma_address - pa) {
+        pmm_free_pages(physical, page_count);
+        kfree(record);
+        return false;
+    }
+
+    memzero(record, sizeof(*record));
+    record->physical = pa;
+    record->size = size;
+    record->mapped_size = mapped_size;
+    record->page_count = page_count;
+    record->page_size = mapping_page_size;
+
+    spinlock_lock(&dma->lock);
+    virtual_dma_record_t* previous;
+    if (!dma->next_id || !find_range(dma, mapped_size, alignment, &record->cpu, &previous)) {
+        spinlock_unlock(&dma->lock);
+        pmm_free_pages(physical, page_count);
+        kfree(record);
+        return false;
+    }
+
+    u64 mapped;
+    if (!map_record(record, dma->mapping_flags, &mapped)) {
+        if (!unmap_record(record, mapped)) {
+            record->quarantined = true;
+            insert_record(dma, previous, record);
+            dma->quarantined_count++;
+            spinlock_unlock(&dma->lock);
+            return false;
+        }
+
+        spinlock_unlock(&dma->lock);
+        pmm_free_pages(physical, page_count);
+        kfree(record);
+        return false;
+    }
+
+    record->id = dma->next_id++;
+    insert_record(dma, previous, record);
+    spinlock_unlock(&dma->lock);
+
+    memzero((void*)record->cpu, mapped_size);
+    out->cpu_address = (void*)record->cpu;
+    out->physical_base = physical;
+    out->dma_address = pa;
+    out->size = size;
+    out->mapped_size = mapped_size;
+    out->page_count = page_count;
+    out->mapping_page_size = mapping_page_size;
+    out->_id = record->id;
+    return true;
+}
+
+bool virtual_dma_free(virtual_dma_t* dma, dma_buffer_t* buffer) {
+    if (!buffer->_id || !dma_thread_context())
+        return false;
+
+    spinlock_lock(&dma->lock);
+    virtual_dma_record_t* previous = nullptr;
+    virtual_dma_record_t* record = dma->allocations;
+    while (record && (record->cpu != (u64)buffer->cpu_address || record->id != buffer->_id)) {
+        previous = record;
+        record = record->next;
+    }
+
+    if (!record || record->quarantined) {
+        spinlock_unlock(&dma->lock);
+        return false;
+    }
+
+    if (!mappings_match(record) || !unmap_record(record, record->mapped_size)) {
+        record->quarantined = true;
+        dma->quarantined_count++;
+        spinlock_unlock(&dma->lock);
+        memzero(buffer, sizeof(*buffer));
+        return false;
+    }
+
+    if (previous)
+        previous->next = record->next;
+    else
+        dma->allocations = record->next;
+
+    spinlock_unlock(&dma->lock);
+    pmm_free_pages((void*)record->physical, record->page_count);
+    kfree(record);
+    memzero(buffer, sizeof(*buffer));
+    return true;
+}
+
+void* virtual_dma_virt_to_phys(virtual_dma_t* dma, const void* address) {
+    if (!dma_thread_context())
+        return nullptr;
+
+    const u64 va = (u64)address;
+    void* result = nullptr;
+    spinlock_lock(&dma->lock);
+    for (virtual_dma_record_t* record = dma->allocations; record; record = record->next) {
+        if (!record->quarantined && va >= record->cpu && va - record->cpu < record->mapped_size) {
+            result = (void*)(record->physical + va - record->cpu);
+            break;
+        }
+    }
+
+    spinlock_unlock(&dma->lock);
+    return result;
+}
+
+bool kdma_bind(void* start, void* limit) {
+    return kdma_bind_ex(start, limit, VMEM_KERNEL_DATA);
+}
+
+bool kdma_bind_ex(void* start, void* limit, u64 mapping_flags) {
+    return virtual_dma_create(&kernel_dma, start, limit, mapping_flags);
+}
+
+bool kdma_alloc(u64 size, u64 alignment, dma_buffer_t* out) {
+    return kdma_alloc_ex(size, alignment, DMA_PAGE_4K, DMA_LIMIT_ANY, out);
+}
+
+bool kdma_alloc_ex(u64 size, u64 alignment, u64 mapping_page_size, u64 max_dma_address, dma_buffer_t* out) {
+    return virtual_dma_alloc(&kernel_dma, size, alignment, mapping_page_size, max_dma_address, out);
+}
+
+bool kdma_free(dma_buffer_t* buffer) {
+    return virtual_dma_free(&kernel_dma, buffer);
+}
+
+void* kdma_virt_to_phys(const void* address) {
+    return virtual_dma_virt_to_phys(&kernel_dma, address);
+}
+
 bool kmem_bind(void* heap_start, void* heap_limit, u64 start_size) {
-    return virtual_heap_create(heap_start,heap_limit, start_size, &virtual_kernel_heap, VMEM_KERNEL_DATA | VMEM_EXEC);
+    return virtual_heap_create(heap_start, heap_limit, start_size, &virtual_kernel_heap, VMEM_KERNEL_DATA | VMEM_EXEC);
 }
 
 void* kalloc(u64 size) {

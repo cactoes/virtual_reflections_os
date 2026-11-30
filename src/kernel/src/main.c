@@ -210,6 +210,7 @@ void virtual_kernel_entry(kboot_info_t kboot_info) {
 
     (void)kmmio_bind((void*)KERNEL_MMIO_BASE, (void*)KERNEL_MMIO_END);
     (void)kmem_bind((void*)KERNEL_HEAP_BASE, (void*)KERNEL_HEAP_END, VMEM_PAGE_SIZE_LARGE);
+    (void)kdma_bind((void*)KERNEL_DMA_BASE, (void*)KERNEL_DMA_END);
 
     boot_cpu_init(&kboot_info);
 
