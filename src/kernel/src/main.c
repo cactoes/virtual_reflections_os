@@ -13,7 +13,7 @@
 #include "io/kterminal.h"
 #include "filesystem/vfs.h"
 #include "filesystem/initramfs.h"
-#include "libmem.h"
+#include "pcie.h"
 
 typedef struct __splash_image {
     u64 width, height;
@@ -236,6 +236,9 @@ void virtual_kernel_entry(kboot_info_t kboot_info) {
     format_size(buffer, sizeof(buffer), kboot_info.memory.size);
 
     kterm_printf("[\x1b[90msystem\x1b[0m]: memory -> %s\n", buffer);
+
+    dynamic_array_t pci_devices = pci_enumerate_devices();
+    kterm_printf("[\x1b[90msystem\x1b[0m]: pci devices -> %u\n", pci_devices.size);
 
     // initial setup is done so we can kickoff the other cores if we have them
     cpu_enable_all_cores();
