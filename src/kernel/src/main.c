@@ -16,9 +16,7 @@
 #include "pcie.h"
 
 #include "driver/nvme.h"
-#include "filesystem/iso9660.h"
-#include "filesystem/fat32.h"
-#include "filesystem/mbr.h"
+#include "filesystem/storage.h"
 
 typedef struct __splash_image {
     u64 width, height;
@@ -178,78 +176,6 @@ void virtual_core_entry(cpu_t* core) {
         cpu_idle();
 }
 
-static nvme_driver_ctx_t boot_nvme;
-static nvme_device_t boot_disk;
-static mbr_table_t boot_mbr;
-
-static
-void mount_nvme_fat32(const dynamic_array_t* pci_devices) {
-    const pci_device_t* device = nullptr;
-    for (u64 i = 0; i < pci_devices->size; i++) {
-        const pci_device_t* candidate = dynamic_array_get(pci_devices, i);
-        if (candidate && is_nvme_device(candidate)) {
-            device = candidate;
-            break;
-        }
-    }
-
-    if (!device) {
-        kterm_printf("[storage]: no NVMe controller found\n");
-        return;
-    }
-
-    if (!nvme_device_init(device, &boot_nvme) ||
-        !nvme_io_init(&boot_nvme) ||
-        !nvme_namespace_init(&boot_nvme, 0, &boot_disk)) {
-        kterm_printf("[storage]: NVMe initialization failed\n");
-        return;
-    }
-
-    kterm_printf("[storage]: %s, %llu blocks of %u bytes\n", boot_nvme.meta.model, boot_disk.block.block_count, boot_disk.block.logical_block_size);
-
-    if (!mbr_read(&boot_disk.block, &boot_mbr)) {
-        kterm_printf("[storage]: no readable primary MBR table (GPT unsupported)\n");
-        return;
-    }
-
-    if ((!vfs_resolve("/mnt") && !vfs_mkdir("/mnt")) || (!vfs_resolve("/mnt/disk") && !vfs_mkdir("/mnt/disk"))) {
-        kterm_printf("[storage]: could not create /mnt/disk\n");
-        return;
-    }
-
-    for (u32 i = 0; i < MBR_PARTITION_COUNT; i++) {
-        mbr_partition_t* partition = &boot_mbr.partitions[i];
-        if (!partition->block.vtable)
-            continue;
-
-        kterm_printf("[storage]: partition %u, type 0x%02x, start %llu, blocks %llu\n", i + 1u, (u32)partition->type, partition->first_lba, partition->block.block_count);
-        if (partition->type != MBR_TYPE_FAT32 && partition->type != MBR_TYPE_FAT32_LBA && partition->type != MBR_TYPE_FAT32_HIDDEN && partition->type != MBR_TYPE_FAT32_LBA_HIDDEN)
-            continue;
-
-        vfs_superblock_t* sb = nullptr;
-        if (!fat32_create(&partition->block, &sb)) {
-            kterm_printf("[storage]: partition %u is not readable FAT32\n", i + 1u);
-            continue;
-        }
-
-        if (!vfs_mount("/mnt/disk", sb)) {
-            fat32_destroy_unmounted(sb);
-            kterm_printf("[storage]: FAT32 mount failed\n");
-            return;
-        }
-
-        kterm_printf("[storage]: FAT32 partition %u mounted at /mnt/disk\n", i + 1u);
-
-        vfs_dirent_t entry;
-        for (u64 index = 0; index < 16u && fat32_readdir(sb->root->inode, index, &entry); index++)
-            kterm_printf("  %s%s\n", entry.name, entry.type == VFS_TYPE_DIR ? "/" : "");
-
-        return;
-    }
-
-    kterm_printf("[storage]: no supported FAT32 primary partition found\n");
-}
-
 __noreturn
 void virtual_kernel_entry(kboot_info_t kboot_info) {
     u64 extensions = cpu_get_processor_extensions();
@@ -319,9 +245,8 @@ void virtual_kernel_entry(kboot_info_t kboot_info) {
     kterm_printf("[\x1b[90msystem\x1b[0m]: pci devices -> %u\n", pci_devices.size);
 
     // TODO @since 30/11/2026 -- 19:13
-    // make this more generic
-    // & switch root so we can start /sbin/init
-    mount_nvme_fat32(&pci_devices);
+    // find boot disk and mount new root
+    mount_storage_devices(&pci_devices);
 
     // initial setup is done so we can kickoff the other cores if we have them
     cpu_enable_all_cores();
