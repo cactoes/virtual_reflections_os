@@ -5,8 +5,12 @@
 #include "libstring.h"
 #include "memory/generic.h"
 #include "io/kterminal.h"
+#include "pcie.h"
+#include "filesystem/vfs.h"
+#include "io/debug.h"
 
 static nvme_storage_state_t* nvme_storage_states;
+static ide_storage_state_t* ide_storage_states;
 
 static
 bool ensure_storage_directory(const char* path) {
@@ -43,6 +47,7 @@ storage_mount_result_t mount_storage_volume(block_device_t* block, const char* p
     return STORAGE_MOUNTED;
 }
 
+static
 bool mount_nvme_device(const pci_device_t* device) {
     if (!device || !is_nvme_device(device) || !ensure_storage_directory("/mnt"))
         return false;
@@ -106,6 +111,87 @@ bool mount_nvme_device(const pci_device_t* device) {
     return mounted_any;
 }
 
+static
+bool mount_ide_device(const pci_device_t* device) {
+    if (!device || !is_ide_device(device) || !ensure_storage_directory("/mnt"))
+        return false;
+
+    static u64 ide_index = 0;
+    const u64 index = ide_index++;
+
+    ide_storage_state_t* storage = kalloc(sizeof(*storage));
+    if (!storage)
+        return false;
+    memzero(storage, sizeof(*storage));
+    (void)linked_list_init(&storage->disk_states);
+
+    storage->next = ide_storage_states;
+    ide_storage_states = storage;
+
+    if (!ide_controller_init(device, &storage->ide)) {
+        kterm_printf("[storage]: ide%llu controller initialization failed\n", index);
+        return false;
+    }
+
+    bool mounted_any = false;
+    for (u8 channel = 0; channel < IDE_CHANNEL_COUNT; channel++) {
+        for (u8 drive = 0; drive < IDE_DRIVES_PER_CHANNEL; drive++) {
+            ide_disk_state_t* disk_state = kalloc(sizeof(*disk_state));
+            if (!disk_state) {
+                kterm_printf("[storage]: ide%llu disk-state allocation failed\n", index);
+                continue;
+            }
+            memzero(disk_state, sizeof(*disk_state));
+
+            if (!ide_disk_init(&storage->ide, channel, drive, &disk_state->disk)) {
+                kfree(disk_state);
+                continue;
+            }
+
+            if (!linked_list_insert_back(&storage->disk_states, disk_state)) {
+                kfree(disk_state);
+                continue;
+            }
+
+            const u32 slot = (u32)channel * IDE_DRIVES_PER_CHANNEL + drive;
+            char name[32];
+            char path[64];
+            sprintf(name, sizeof(name), "ide%llud%u", index, slot);
+            sprintf(path, sizeof(path), "/mnt/%s", name);
+
+            kterm_printf("[storage]: %s %s detected as %s\n", disk_state->disk.is_atapi ? "ATAPI" : "ATA", disk_state->disk.meta.model, name);
+
+            const storage_mount_result_t initial_result = mount_storage_volume(&disk_state->disk.block, path);
+            if (initial_result != STORAGE_NO_FILESYSTEM) {
+                if (initial_result == STORAGE_MOUNTED)
+                    mounted_any = true;
+                continue;
+            }
+
+            if (!mbr_read(&disk_state->disk.block, &disk_state->mbr)) {
+                kterm_printf("[storage]: %s has no supported filesystem or primary MBR table\n", name);
+                continue;
+            }
+
+            for (u32 partition_slot = 0; partition_slot < MBR_PARTITION_COUNT; partition_slot++) {
+                mbr_partition_t* partition = &disk_state->mbr.partitions[partition_slot];
+                if (!partition->block.vtable)
+                    continue;
+
+                sprintf(path, sizeof(path), "/mnt/%sp%u", name, partition_slot + 1u);
+                const storage_mount_result_t result = mount_storage_volume(&partition->block, path);
+                if (result == STORAGE_MOUNTED) {
+                    mounted_any = true;
+                } else if (result == STORAGE_NO_FILESYSTEM) {
+                    kterm_printf("[storage]: no supported filesystem at %s (type 0x%02x)\n", path, (u32)partition->type);
+                }
+            }
+        }
+    }
+
+    return mounted_any;
+}
+
 bool mount_storage_devices(const dynamic_array_t* pci_devices) {
     if (!pci_devices || !ensure_storage_directory("/mnt"))
         return false;
@@ -118,6 +204,11 @@ bool mount_storage_devices(const dynamic_array_t* pci_devices) {
 
         if (is_nvme_device(device)) {
             if (mount_nvme_device(device))
+                mounted_any = true;
+        }
+
+        if (is_ide_device(device)) {
+            if (mount_ide_device(device))
                 mounted_any = true;
         }
     }
