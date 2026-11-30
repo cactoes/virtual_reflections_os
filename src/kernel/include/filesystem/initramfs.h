@@ -17,9 +17,9 @@
 #include "libtype.h"
 #include "filesystem/vfs.h"
 
-typedef struct initramfs_node initramfs_node_t;
+typedef struct __initramfs_node initramfs_node_t;
 
-struct initramfs_node {
+struct __initramfs_node {
     vfs_inode_t inode;
     char name[VFS_MAX_NAME];
     const u8* data;

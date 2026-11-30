@@ -3,6 +3,8 @@
 #include "libmem.h"
 #include "memory/generic.h"
 
+initramfs_node_t* create_node(vfs_superblock_t* sb, initramfs_node_t* parent, const char* name, vfs_type_t type);
+
 static
 initramfs_node_t* find_child(initramfs_node_t* dir, const char* name) {
     for (initramfs_node_t* n = dir->children; n; n = n->next_sibling) {
@@ -74,14 +76,42 @@ bool initramfs_readdir(vfs_inode_t* dir, u64 index, vfs_dirent_t* out) {
     return true;
 }
 
+static
+bool initramfs_mkdir(vfs_inode_t* dir, const char* name) {
+    if (dir->type != VFS_TYPE_DIR || !dir->sb->private_data || !dir->private_data || !name[0])
+        return false;
+
+    u64 length = 0;
+    while (length < VFS_MAX_NAME && name[length]) {
+        if (name[length] == '/')
+            return false;
+        length++;
+    }
+
+    if (length == VFS_MAX_NAME || streq(name, ".") || streq(name, ".."))
+        return false;
+
+    initramfs_node_t* parent = dir->private_data;
+    initramfs_state_t* state = dir->sb->private_data;
+    if (&parent->inode != dir || !state->next_ino || find_child(parent, name))
+        return false;
+
+    initramfs_node_t* node = create_node(dir->sb, parent, name, VFS_TYPE_DIR);
+    if (!node)
+        return false;
+
+    node->explicit_entry = true;
+    return true;
+}
+
 static const vfs_inode_vtable_t initramfs_vtable = {
     .find = initramfs_find,
     .read = initramfs_read,
     .write = nullptr,
-    .readdir = initramfs_readdir
+    .readdir = initramfs_readdir,
+    .mkdir = initramfs_mkdir
 };
 
-static
 initramfs_node_t* create_node(vfs_superblock_t* sb, initramfs_node_t* parent, const char* name, vfs_type_t type) {
     initramfs_state_t* state = sb->private_data;
     initramfs_node_t* node = kalloc(sizeof(initramfs_node_t));
@@ -99,7 +129,7 @@ initramfs_node_t* create_node(vfs_superblock_t* sb, initramfs_node_t* parent, co
     node->inode.ino = state->next_ino++;
     node->inode.type = type;
     node->inode.sb = sb;
-    node->inode.ops = &initramfs_vtable;
+    node->inode.vtable = &initramfs_vtable;
     node->inode.private_data = node;
     node->mode = type == VFS_TYPE_DIR ? (CPIO_MODE_DIR | 0755u) : (CPIO_MODE_FILE | 0644u);
     node->next_allocated = state->allocated;
