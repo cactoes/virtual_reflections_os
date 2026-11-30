@@ -20,11 +20,11 @@ vfs_dentry_t* dentry_lookup(vfs_dentry_t* dir, const char* name) {
             return child;
     }
 
-    const vfs_inode_vtable_t* ops = dir->inode->ops;
-    if (!ops || !ops->find)
+    const vfs_inode_vtable_t* vtable = dir->inode->vtable;
+    if (!vtable || !vtable->find)
         return nullptr;
 
-    vfs_inode_t* inode = ops->find(dir->inode, name);
+    vfs_inode_t* inode = vtable->find(dir->inode, name);
     if (!inode)
         return nullptr;
 
@@ -169,10 +169,10 @@ u64 vfs_read(vfs_file_t* file, void* buffer, u64 size) {
     if (inode->type == VFS_TYPE_DIR)
         return 0;
 
-    if (!inode->ops || !inode->ops->read)
+    if (!inode->vtable || !inode->vtable->read)
         return 0;
 
-    const u64 count = inode->ops->read(inode, file->offset, buffer, size);
+    const u64 count = inode->vtable->read(inode, file->offset, buffer, size);
     if (count > 0)
         file->offset += (u64)count;
 
@@ -190,10 +190,10 @@ u64 vfs_write(vfs_file_t* file, const void* buffer, u64 size) {
     if (inode->type == VFS_TYPE_DIR)
         return 0;
 
-    if (!inode->ops || !inode->ops->write)
+    if (!inode->vtable || !inode->vtable->write)
         return 0;
 
-    const u64 count = inode->ops->write(inode, file->offset, buffer, size);
+    const u64 count = inode->vtable->write(inode, file->offset, buffer, size);
     if (count > 0)
         file->offset += (u64)count;
 
@@ -209,6 +209,64 @@ u64 vfs_get_size(vfs_file_t* file) {
         return 0;
 
     return inode->size;
+}
+
+bool vfs_mkdir(const char* path) {
+    if (path[0] != '/')
+        return false;
+
+    u64 length = 0;
+    while (length < VFS_MAX_PATH && path[length])
+        length++;
+
+    if (length == VFS_MAX_PATH)
+        return false;
+
+    while (length > 1 && path[length - 1] == '/')
+        length--;
+
+    if (length <= 1)
+        return false;
+
+    u64 name_start = length;
+    while (name_start && path[name_start - 1] != '/')
+        name_start--;
+
+    const u64 name_length = length - name_start;
+    if (!name_length || name_length >= VFS_MAX_NAME)
+        return false;
+
+    char name[VFS_MAX_NAME];
+    memcpy(name, path + name_start, name_length);
+    name[name_length] = '\0';
+    if (streq(name, ".") || streq(name, ".."))
+        return false;
+
+    char* parent_path = kalloc(name_start + 1);
+    if (!parent_path)
+        return false;
+
+    memcpy(parent_path, path, name_start);
+    parent_path[name_start] = '\0';
+    vfs_dentry_t* parent = vfs_resolve(parent_path);
+    kfree(parent_path);
+
+    if (!parent || !parent->inode || parent->inode->type != VFS_TYPE_DIR)
+        return false;
+
+    const vfs_inode_vtable_t* vtable = parent->inode->vtable;
+    if (!vtable->mkdir)
+        return false;
+
+    for (vfs_dentry_t* child = parent->children; child; child = child->next_sibling) {
+        if (streq(child->name, name))
+            return false;
+    }
+
+    if (vtable->find && vtable->find(parent->inode, name))
+        return false;
+
+    return vtable->mkdir(parent->inode, name);
 }
 
 void vfs_close(vfs_file_t* file) {

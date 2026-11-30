@@ -9,6 +9,7 @@
 #define VFS_HP
 
 #define VFS_MAX_NAME    256
+#define VFS_MAX_PATH    256
 
 #define VFS_OP_READ      (1u << 0)
 #define VFS_OP_WRITE     (1u << 1)
@@ -39,6 +40,7 @@ typedef struct __vfs_inode_vtable {
     u64(*write)(vfs_inode_t* inode, u64 offset, const void* buffer, u64 size);
 
     bool(*readdir)(vfs_inode_t* dir, u64 index, vfs_dirent_t* out);
+    bool (*mkdir)(vfs_inode_t* dir, const char* name);
 } vfs_inode_vtable_t;
 
 struct __vfs_superblock {
@@ -52,7 +54,7 @@ struct __vfs_inode {
     vfs_type_t type;
     u64 size;
     vfs_superblock_t* sb;
-    const vfs_inode_vtable_t* ops;
+    const vfs_inode_vtable_t* vtable;
     void* private_data;
 };
 
@@ -80,6 +82,7 @@ bool vfs_open(const char* path, u32 flags, vfs_file_t** out);
 u64 vfs_read(vfs_file_t* file, void* buffer, u64 size);
 u64 vfs_write(vfs_file_t* file, const void* buffer, u64 size);
 u64 vfs_get_size(vfs_file_t* file);
+bool vfs_mkdir(const char* path);
 void vfs_close(vfs_file_t* file);
 
 #endif // VFS_HP
