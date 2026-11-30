@@ -15,6 +15,8 @@
 #include "filesystem/initramfs.h"
 #include "pcie.h"
 
+#include "filesystem/iso9660.h"
+
 typedef struct __splash_image {
     u64 width, height;
     u8* data;
@@ -242,6 +244,19 @@ void virtual_kernel_entry(kboot_info_t kboot_info) {
 
     // initial setup is done so we can kickoff the other cores if we have them
     cpu_enable_all_cores();
+
+    {
+        // block_device_t nvme_block_device;
+
+        // if (vfs_mkdir("/mnt") && vfs_mkdir("/mnt/cdrom")) {
+        //     vfs_superblock_t* sb = nullptr;
+        //     if (iso9660_create(&nvme_block_device, &sb)) {
+        //         if (!vfs_mount("/mnt/cdrom", sb)) {
+        //             iso9660_destroy_unmounted(sb);
+        //         }
+        //     }
+        // }
+    }
 
     // TODO @since 27/11/2026 -- 23:55
     // setup pcie
