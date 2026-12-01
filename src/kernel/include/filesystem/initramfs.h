@@ -40,5 +40,7 @@ typedef struct initramfs_state {
 } initramfs_state_t;
 
 bool initramfs_create(const void* archive, u64 archive_size, vfs_superblock_t** out);
+bool initramfs_create_empty(vfs_superblock_t** out);
+bool initramfs_destroy_unmounted(vfs_superblock_t* sb);
 
 #endif // INITRAMFS_H

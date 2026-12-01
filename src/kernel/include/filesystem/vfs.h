@@ -73,6 +73,12 @@ struct __vfs_file {
     u32 flags;
 };
 
+typedef struct __root_mount_move {
+    vfs_dentry_t* source;
+    vfs_dentry_t* target;
+    struct __root_mount_move* next;
+} root_mount_move_t;
+
 bool vfs_mount_root(vfs_superblock_t* sb);
 vfs_dentry_t* vfs_resolve(const char* path);
 vfs_dentry_t* vfs_dentry_create(vfs_dentry_t* parent, const char* name, vfs_inode_t* inode);
@@ -85,5 +91,9 @@ u64 vfs_get_size(vfs_file_t* file);
 bool vfs_mkdir(const char* path);
 bool vfs_readdir(const char* path, u64 index, vfs_dirent_t* out);
 void vfs_close(vfs_file_t* file);
+
+bool vfs_is_mounted(const vfs_superblock_t* sb);
+bool vfs_move_mount(const char* source_path, const char* target_path);
+bool vfs_switch_root(const char* new_root_path, vfs_superblock_t* mounts_fs);
 
 #endif // VFS_HP

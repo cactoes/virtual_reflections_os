@@ -4,6 +4,7 @@
 #include "libmem.h"
 
 static vfs_dentry_t* global_root;
+static bool root_switched;
 
 static
 vfs_dentry_t* follow_mounts(vfs_dentry_t* dentry) {
@@ -13,8 +14,80 @@ vfs_dentry_t* follow_mounts(vfs_dentry_t* dentry) {
     return dentry;
 }
 
+bool vfs_is_mounted(const vfs_superblock_t* sb) {
+    return sb && (sb->mountpoint || sb->root == global_root);
+}
+
+static
+bool available_superblock(vfs_superblock_t* sb) {
+    return sb && sb->root && sb->root->inode && sb->root->inode->type == VFS_TYPE_DIR && sb->root->inode->sb == sb && !vfs_is_mounted(sb) && !sb->root->mounted && !sb->root->parent;
+}
+
+static
+bool available_mountpoint(vfs_dentry_t* point) {
+    if (!point || !point->inode || point->inode->type != VFS_TYPE_DIR || point == global_root || point->mounted)
+        return false;
+
+    vfs_superblock_t* sb = point->inode->sb;
+    return !sb || point != sb->root || !sb->mountpoint;
+}
+
+static
+bool inside_mount(vfs_dentry_t* point, const vfs_superblock_t* sb) {
+    while (point) {
+        if (point == sb->root)
+            return true;
+
+        vfs_superblock_t* owner = point->inode ? point->inode->sb : nullptr;
+        if (owner && point == owner->root && owner->mountpoint)
+            point = owner->mountpoint;
+        else
+            point = point->parent;
+    }
+
+    return false;
+}
+
+static
+void move_mount_binding(vfs_dentry_t* source, vfs_dentry_t* target) {
+    vfs_superblock_t* sb = source->mounted;
+    target->mounted = sb;
+    sb->mountpoint = target;
+    source->mounted = nullptr;
+}
+
+bool vfs_move_mount(const char* source_path, const char* target_path) {
+    vfs_dentry_t* root = vfs_resolve(source_path);
+    if (!root || !root->inode || !root->inode->sb || root == global_root)
+        return false;
+
+    vfs_superblock_t* sb = root->inode->sb;
+    vfs_dentry_t* source = sb->mountpoint;
+    if (root != sb->root || !source || source->mounted != sb || root->mounted)
+        return false;
+
+    vfs_dentry_t* target = vfs_resolve(target_path);
+    if (!available_mountpoint(target) || inside_mount(target, sb))
+        return false;
+
+    move_mount_binding(source, target);
+    return true;
+}
+
+static
+void free_root_moves(root_mount_move_t* moves) {
+    while (moves) {
+        root_mount_move_t* next = moves->next;
+        kfree(moves);
+        moves = next;
+    }
+}
+
 static
 vfs_dentry_t* dentry_lookup(vfs_dentry_t* dir, const char* name) {
+    if (!dir || !dir->inode || dir->inode->type != VFS_TYPE_DIR)
+        return nullptr;
+
     for (vfs_dentry_t* child = dir->children; child; child = child->next_sibling) {
         if (streq(child->name, name))
             return child;
@@ -27,6 +100,13 @@ vfs_dentry_t* dentry_lookup(vfs_dentry_t* dir, const char* name) {
     vfs_inode_t* inode = vtable->find(dir->inode, name);
     if (!inode)
         return nullptr;
+
+    if (inode->type == VFS_TYPE_DIR) {
+        for (vfs_dentry_t* child = dir->children; child; child = child->next_sibling) {
+            if (child->inode == inode)
+                return child;
+        }
+    }
 
     return vfs_dentry_create(dir, name, inode);
 }
@@ -84,10 +164,9 @@ vfs_dentry_t* vfs_resolve(const char* path) {
 }
 
 bool vfs_mount_root(vfs_superblock_t* sb) {
-    if (global_root)
+    if (global_root || !available_superblock(sb))
         return false;
 
-    sb->mountpoint = nullptr;
     global_root = sb->root;
     return true;
 }
@@ -118,21 +197,15 @@ vfs_dentry_t* vfs_dentry_create(vfs_dentry_t* parent, const char* name, vfs_inod
 }
 
 bool vfs_mount(const char* path, vfs_superblock_t* sb) {
-    if (!sb || !sb->root)
+    if (!available_superblock(sb))
         return false;
 
-    vfs_dentry_t* mountpoint = vfs_resolve(path);
-    if (!mountpoint)
+    vfs_dentry_t* point = vfs_resolve(path);
+    if (!available_mountpoint(point) || inside_mount(point, sb))
         return false;
 
-    if (mountpoint->inode->type != VFS_TYPE_DIR)
-        return false;
-
-    if (mountpoint->mounted)
-        return false;
-
-    mountpoint->mounted = sb;
-    sb->mountpoint = mountpoint;
+    point->mounted = sb;
+    sb->mountpoint = point;
     return true;
 }
 
@@ -289,4 +362,92 @@ void vfs_close(vfs_file_t* file) {
         return;
 
     kfree(file);
+}
+
+bool vfs_switch_root(const char* new_root_path, vfs_superblock_t* mounts_fs) {
+    if (!global_root || root_switched || !new_root_path || !available_superblock(mounts_fs))
+        return false;
+
+    vfs_dentry_t* old_mnt = vfs_resolve("/mnt");
+    vfs_dentry_t* new_root = vfs_resolve(new_root_path);
+    if (!old_mnt || !old_mnt->inode || old_mnt->inode->type != VFS_TYPE_DIR ||
+        !new_root || !new_root->inode || !new_root->inode->sb || new_root == global_root)
+        return false;
+
+    vfs_superblock_t* sb = new_root->inode->sb;
+    vfs_dentry_t* boot_point = sb->mountpoint;
+    if (new_root != sb->root || !boot_point || boot_point->parent != old_mnt ||
+        boot_point->mounted != sb || new_root->mounted)
+        return false;
+
+    vfs_dentry_t* new_mnt = dentry_lookup(new_root, "mnt");
+    if (!available_mountpoint(new_mnt))
+        return false;
+
+    const vfs_inode_vtable_t* table = mounts_fs->root->inode->vtable;
+    vfs_dirent_t entry;
+    if (!table || !table->mkdir || !table->find || !table->readdir || mounts_fs->root->children || table->readdir(mounts_fs->root->inode, 0, &entry))
+        return false;
+
+    bool boot_found = false;
+    root_mount_move_t* moves = nullptr;
+    for (vfs_dentry_t* child = old_mnt->children; child; child = child->next_sibling) {
+        if (child == boot_point) {
+            boot_found = true;
+            continue;
+        }
+
+        if (!child->mounted)
+            continue;
+
+        vfs_superblock_t* mounted = child->mounted;
+        if (!mounted->root || !mounted->root->inode || mounted->root->inode->sb != mounted ||
+            mounted->mountpoint != child || mounted->root->mounted ||
+            mounted->root->inode->type != VFS_TYPE_DIR || mounted->root == global_root) {
+            free_root_moves(moves);
+            return false;
+        }
+
+        if (!table->mkdir(mounts_fs->root->inode, child->name)) {
+            free_root_moves(moves);
+            return false;
+        }
+
+        vfs_dentry_t* target = dentry_lookup(mounts_fs->root, child->name);
+        if (!available_mountpoint(target)) {
+            free_root_moves(moves);
+            return false;
+        }
+
+        root_mount_move_t* move = kalloc(sizeof(root_mount_move_t));
+        if (!move) {
+            free_root_moves(moves);
+            return false;
+        }
+
+        move->source = child;
+        move->target = target;
+        move->next = moves;
+        moves = move;
+    }
+
+    if (!boot_found) {
+        free_root_moves(moves);
+        return false;
+    }
+
+    new_mnt->mounted = mounts_fs;
+    mounts_fs->mountpoint = new_mnt;
+    for (root_mount_move_t* move = moves; move; move = move->next)
+        move_mount_binding(move->source, move->target);
+
+    boot_point->mounted = nullptr;
+    sb->mountpoint = nullptr;
+    new_root->parent = nullptr;
+    new_root->name[0] = '/';
+    new_root->name[1] = '\0';
+    global_root = new_root;
+    root_switched = true;
+    free_root_moves(moves);
+    return true;
 }

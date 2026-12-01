@@ -1,5 +1,6 @@
 #include "filesystem/storage.h"
 #include "filesystem/iso9660.h"
+#include "filesystem/initramfs.h"
 #include "filesystem/fat32.h"
 #include "libmem.h"
 #include "libstring.h"
@@ -7,7 +8,6 @@
 #include "io/kterminal.h"
 #include "pcie.h"
 #include "filesystem/vfs.h"
-#include "io/debug.h"
 
 static nvme_storage_state_t* nvme_storage_states;
 static ide_storage_state_t* ide_storage_states;
@@ -214,4 +214,112 @@ bool mount_storage_devices(const dynamic_array_t* pci_devices) {
     }
 
     return mounted_any;
+}
+
+static
+bool boot_cmdline_space(char c) {
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f';
+}
+
+static
+bool get_cmdline_root_id(const char* cmdline, char* out, u64 out_size) {
+    if (!out || !out_size)
+        return false;
+
+    out[0] = '\0';
+    if (!cmdline)
+        return false;
+
+    const char* value = nullptr;
+    u64 length = 0;
+    const char* cursor = cmdline;
+    while (*cursor) {
+        while (boot_cmdline_space(*cursor))
+            cursor++;
+
+        const char* argument = cursor;
+        while (*cursor && !boot_cmdline_space(*cursor))
+            cursor++;
+
+        const u64 argument_length = (u64)(cursor - argument);
+        if (argument_length >= 5u && memeq(argument, "root=", 5u)) {
+            value = argument + 5u;
+            length = argument_length - 5u;
+        }
+    }
+
+    if (!value)
+        return false;
+
+    if (!length || length >= out_size)
+        return false;
+
+    memcpy(out, value, length);
+    out[length] = '\0';
+    return true;
+}
+
+static
+bool get_boot_device(kboot_info_t* kboot_info, vfs_dirent_t* entry) {
+    char cmdline_bootuuid[128];
+    if (!get_cmdline_root_id(kboot_info->cmdline, cmdline_bootuuid, sizeof(cmdline_bootuuid)))
+        return false;
+
+    for (u64 index = 0; vfs_readdir("/mnt", index, entry); index++) {
+        if (entry->type != VFS_TYPE_DIR)
+            continue;
+
+        char file_path_buffer[VFS_MAX_PATH];
+        sprintf(file_path_buffer, sizeof(file_path_buffer), "/mnt/%s/BOOT/LIVEMEDIA", entry->name);
+
+        vfs_dentry_t* marker = vfs_resolve(file_path_buffer);
+        if (!marker || !marker->inode || marker->inode->type != VFS_TYPE_FILE)
+            continue;
+
+        vfs_file_t* pfile;
+        if (!vfs_open(file_path_buffer, VFS_OP_READ, &pfile))
+            continue;
+
+        char file_uuid_buffer[80];
+        const u64 size = vfs_read(pfile, file_uuid_buffer, sizeof(file_uuid_buffer));
+        if (size == 0) {
+            vfs_close(pfile);
+            continue;
+        }
+
+        file_uuid_buffer[size] = '\0';
+
+        vfs_close(pfile);
+
+        if (streq(cmdline_bootuuid, file_uuid_buffer))
+            return true;
+    }
+
+    return false;
+}
+
+bool remount_root(kboot_info_t* kboot_info) {
+    vfs_dirent_t boot_device_entry;
+    if (!get_boot_device(kboot_info, &boot_device_entry))
+        return false;
+
+    kterm_printf("[\x1b[90msystem\x1b[0m]: boot device -> %s\n", boot_device_entry.name);
+
+    char root_path[VFS_MAX_PATH];
+    if (strlen(boot_device_entry.name) + sizeof("/mnt/") > sizeof(root_path))
+        return false;
+
+    sprintf(root_path, sizeof(root_path), "/mnt/%s", boot_device_entry.name);
+
+    vfs_superblock_t* mounts_fs = nullptr;
+    if (!initramfs_create_empty(&mounts_fs))
+        return false;
+
+    if (!vfs_switch_root(root_path, mounts_fs)) {
+        (void)initramfs_destroy_unmounted(mounts_fs);
+        return false;
+    }
+
+    kterm_printf("[\x1b[90msystem\x1b[0m]: root filesystem -> %s\n", boot_device_entry.name);
+    return true;
 }

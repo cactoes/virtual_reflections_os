@@ -420,3 +420,78 @@ bool initramfs_create(const void* archive, u64 archive_size, vfs_superblock_t** 
     *out = sb;
     return true;
 }
+
+bool initramfs_create_empty(vfs_superblock_t** out) {
+    if (!out)
+        return false;
+
+    *out = nullptr;
+
+    vfs_superblock_t* sb = kalloc(sizeof(*sb));
+    if (!sb)
+        return false;
+    memzero(sb, sizeof(*sb));
+
+    initramfs_state_t* state = kalloc(sizeof(*state));
+    if (!state) {
+        kfree(sb);
+        return false;
+    }
+    memzero(state, sizeof(*state));
+
+    sb->private_data = state;
+    state->next_ino = 1;
+
+    state->root = create_node(sb, nullptr, "/", VFS_TYPE_DIR);
+    if (!state->root) {
+        discard_creation(sb);
+        return false;
+    }
+    state->root->explicit_entry = true;
+
+    sb->root = vfs_dentry_create(nullptr, "/", &state->root->inode);
+    if (!sb->root) {
+        discard_creation(sb);
+        return false;
+    }
+
+    *out = sb;
+    return true;
+}
+
+static
+bool initramfs_cache_has_mount(vfs_dentry_t* entry) {
+    if (entry->mounted)
+        return true;
+
+    for (vfs_dentry_t* child = entry->children; child; child = child->next_sibling) {
+        if (initramfs_cache_has_mount(child))
+            return true;
+    }
+
+    return false;
+}
+
+static
+void initramfs_free_cache(vfs_dentry_t* entry) {
+    vfs_dentry_t* child = entry->children;
+    while (child) {
+        vfs_dentry_t* next = child->next_sibling;
+        initramfs_free_cache(child);
+        child = next;
+    }
+
+    kfree(entry);
+}
+
+bool initramfs_destroy_unmounted(vfs_superblock_t* sb) {
+    if (!sb || !sb->root || !sb->root->inode || !sb->private_data ||
+        sb->root->inode->sb != sb || sb->root->inode->vtable != &initramfs_vtable ||
+        vfs_is_mounted(sb) || initramfs_cache_has_mount(sb->root))
+        return false;
+
+    initramfs_free_cache(sb->root);
+    sb->root = nullptr;
+    discard_creation(sb);
+    return true;
+}

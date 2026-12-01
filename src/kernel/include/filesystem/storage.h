@@ -13,6 +13,7 @@
 #include "driver/ide.h"
 #include "filesystem/mbr.h"
 #include "libarray.h"
+#include "kbootinfo.h"
 
 typedef struct __nvme_storage_state nvme_storage_state_t;
 typedef struct __ide_storage_state ide_storage_state_t;
@@ -46,5 +47,6 @@ typedef enum __storage_mount_result {
 } storage_mount_result_t;
 
 bool mount_storage_devices(const dynamic_array_t* pci_devices);
+bool remount_root(kboot_info_t* kboot_info);
 
 #endif // STORAGE_H
