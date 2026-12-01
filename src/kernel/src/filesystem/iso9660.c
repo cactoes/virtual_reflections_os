@@ -22,10 +22,8 @@ bool read_number(const u8* p, u32 bytes, u32* out) {
         le |= (u32)p[i] << (i * 8);
         be = (be << 8) | p[bytes + i];
     }
-
     if (le != be)
         return false;
-
     *out = le;
     return true;
 }
@@ -35,6 +33,7 @@ u8 lowercase(u8 c) {
     return c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c;
 }
 
+/* Preserve the driver's existing ASCII case-insensitive lookup behavior. */
 static
 bool same_name(const char* a, const char* b) {
     while (*a && *b) {
@@ -48,6 +47,151 @@ static
 iso9660_fsdata_t* get_state(vfs_inode_t* inode) {
     iso9660_node_t* node = (iso9660_node_t*)inode->private_data;
     return &node->inode == inode ? inode->sb->private_data : nullptr;
+}
+
+static
+bool read_rock_ridge(iso9660_fsdata_t* fs, const u8* data, u32 length, bool read_names, rr_result_t* result) {
+    u8* owned = nullptr;
+    u32 areas = 0, total_bytes = 0;
+    bool ok = true;
+    for (;;) {
+        bool has_ce = false;
+        u64 ce_offset = 0;
+        u32 ce_bytes = 0;
+        for (u32 position = 0; ok && position < length;) {
+            if (!data[position]) {
+                for (u32 i = position; i < length; i++) {
+                    if (data[i]) {
+                        ok = false;
+                        break;
+                    }
+                }
+                break;
+            }
+
+            if (length - position < 4u) {
+                ok = false;
+                break;
+            }
+
+            const u8* field = data + position;
+            const u32 bytes = field[2];
+            if (bytes < 4u || bytes > length - position) {
+                ok = false;
+                break;
+            }
+
+            position += bytes;
+            const bool sp = field[0] == 'S' && field[1] == 'P';
+            const bool er = field[0] == 'E' && field[1] == 'R';
+            const bool nm = field[0] == 'N' && field[1] == 'M';
+            const bool ce = field[0] == 'C' && field[1] == 'E';
+            const bool st = field[0] == 'S' && field[1] == 'T';
+            if ((sp || er || nm || ce || st) && field[3] != 1u) {
+                ok = false;
+                break;
+            }
+
+            if (st) {
+                ok = bytes == 4u;
+                break;
+            }
+
+            if (sp) {
+                ok = bytes == 7u && field[4] == 0xbeu && field[5] == 0xefu && field[6] == fs->susp_skip;
+            } else if (er) {
+                if (bytes < 8u || 8u + field[4] + field[5] + field[6] > bytes) {
+                    ok = false;
+                    break;
+                }
+
+                const u32 id_length = field[4];
+                if (field[7] == 1u &&
+                    ((id_length == sizeof("RRIP_1991A") - 1u && memeq(field + 8, "RRIP_1991A", id_length)) ||
+                     (id_length == sizeof("IEEE_P1282") - 1u && memeq(field + 8, "IEEE_P1282", id_length)) ||
+                     (id_length == sizeof("IEEE_1282") - 1u && memeq(field + 8, "IEEE_1282", id_length))))
+                    result->identified = true;
+            } else if (ce) {
+                u32 extent, offset;
+                if (bytes != 28u || has_ce ||
+                    !read_number(field + 4, 4, &extent) ||
+                    !read_number(field + 12, 4, &offset) ||
+                    !read_number(field + 20, 4, &ce_bytes) ||
+                    offset >= fs->logical_block_size || !ce_bytes) {
+                    ok = false;
+                    break;
+                }
+
+                ce_offset = (u64)extent * fs->logical_block_size + offset;
+                if (ce_offset > fs->volume_size_bytes || ce_bytes > fs->volume_size_bytes - ce_offset) {
+                    ok = false;
+                    break;
+                }
+
+                has_ce = true;
+            } else if (nm && read_names) {
+                if (bytes < 5u) {
+                    ok = false;
+                    break;
+                }
+
+                const u8 flags = field[4];
+                if (flags == 2u || flags == 4u) {
+                    ok = bytes == 5u && !result->present;
+                    continue;
+                }
+                const u32 fragment_bytes = bytes - 5u;
+
+                if ((flags & ~1u) || !fragment_bytes || (result->present && !result->continued) || fragment_bytes > VFS_MAX_NAME - 1u - result->length) {
+                    ok = false;
+                    break;
+                }
+
+                for (u32 i = 0; i < fragment_bytes; i++) {
+                    if (!field[5u + i] || field[5u + i] == '/') {
+                        ok = false;
+                        break;
+                    }
+                }
+
+                if (!ok)
+                    break;
+
+                memcpy(result->name + result->length, field + 5, fragment_bytes);
+                result->length += fragment_bytes;
+                result->name[result->length] = '\0';
+                result->present = true;
+                result->continued = (flags & 1u) != 0;
+            }
+        }
+
+        if (!ok || !has_ce)
+            break;
+
+        if (areas >= ISO9660_RR_MAX_CE || ce_bytes > ISO9660_RR_MAX_CE_BYTES - total_bytes) {
+            ok = false;
+            break;
+        }
+
+        areas++;
+        total_bytes += ce_bytes;
+        if (owned)
+            kfree(owned);
+
+        owned = kalloc(ce_bytes);
+        if (!owned || !block_read_bytes(fs->block_device, ce_offset, owned, ce_bytes)) {
+            ok = false;
+            break;
+        }
+
+        data = owned;
+        length = ce_bytes;
+    }
+
+    if (owned)
+        kfree(owned);
+
+    return ok && !result->continued;
 }
 
 static
@@ -93,7 +237,6 @@ bool parse_record(iso9660_fsdata_t* fs, const u8* record, u32 length, u64 record
     }
 
     entry->raw_name[namesize] = '\0';
-
     u32 visible = namesize;
     if (entry->type == VFS_TYPE_FILE) {
         for (u32 i = 0; i + 1 < namesize; i++) {
@@ -116,7 +259,59 @@ bool parse_record(iso9660_fsdata_t* fs, const u8* record, u32 length, u64 record
 
     memcpy(entry->name, name, visible);
     entry->name[visible] = '\0';
+
+    const u32 system_use = 33u + namesize + padding;
+    if (fs->rock_ridge && fs->susp_skip <= length - system_use) {
+        rr_result_t result = {0};
+        const u32 start = system_use + fs->susp_skip;
+        if (!read_rock_ridge(fs, record + start, length - start, true, &result))
+            return false;
+        if (result.present)
+            memcpy(entry->name, result.name, result.length + 1u);
+    }
     return true;
+}
+
+static
+bool detect_rock_ridge(iso9660_fsdata_t* fs, const iso9660_entry_t* root) {
+    u8* block = kalloc(fs->logical_block_size);
+    if (!block)
+        return false;
+    if (!block_read_bytes(fs->block_device, root->data_offset, block, fs->logical_block_size)) {
+        kfree(block);
+        return false;
+    }
+    iso9660_entry_t dot;
+    const u32 length = block[0];
+    if (length < 34u || length > fs->logical_block_size || block[32] != 1u || block[33] != 0 ||
+        !parse_record(fs, block, length, root->data_offset, &dot) ||
+        dot.type != VFS_TYPE_DIR || dot.data_offset != root->data_offset || dot.size != root->size) {
+        kfree(block);
+        return false;
+    }
+    const u8* area = block + 34u;
+    const u32 bytes = length - 34u;
+    u32 start = 0;
+    if (bytes < 7u || !memeq(area, "SP", 2)) {
+        /* Some XA discs prepend a 14-byte System Use header. */
+        if (bytes < 21u || !memeq(area + 14u, "SP", 2)) {
+            kfree(block);
+            return true; /* Plain ISO9660, with no SUSP/Rock Ridge. */
+        }
+        start = 14u;
+    }
+    const u8* sp = area + start;
+    if (sp[2] != 7u || sp[3] != 1u || sp[4] != 0xbeu || sp[5] != 0xefu) {
+        kfree(block);
+        return false;
+    }
+    fs->susp_skip = sp[6];
+    rr_result_t result = {0};
+    const bool ok = read_rock_ridge(fs, sp, bytes - start, false, &result);
+    if (ok)
+        fs->rock_ridge = result.identified;
+    kfree(block);
+    return ok;
 }
 
 static
@@ -183,7 +378,7 @@ bool scan_directory(vfs_inode_t* dir, const char* name, u64 index, iso9660_entry
                 continue;
 
             if (name) {
-                if (!same_name(name, entry->name) && !same_name(name, entry->raw_name)) 
+                if (!same_name(name, entry->name) && !same_name(name, entry->raw_name))
                     continue;
             } else if (index) {
                 index--;
@@ -345,6 +540,9 @@ bool iso9660_create(block_device_t* source, vfs_superblock_t** out) {
     if (root_record[0] != 34 || root_record[33] != 0 ||
         !parse_record(fs, root_record, 34, root_offset, &entry) ||
         entry.type != VFS_TYPE_DIR || (entry.flags & 0x04))
+        return fail_creation(sb);
+
+    if (!detect_rock_ridge(fs, &entry))
         return fail_creation(sb);
 
     vfs_inode_t* root = cache_inode(sb, &entry);

@@ -4,7 +4,6 @@
 //==========================================
 
 #pragma once
-
 #ifndef ISO9660_H
 #define ISO9660_H
 
@@ -15,6 +14,9 @@
 
 #define ISO9660_FLAG_DIRECTORY        0x02u
 #define ISO9660_FLAG_MULTI_EXTENT     0x80u
+
+#define ISO9660_RR_MAX_CE           16u
+#define ISO9660_RR_MAX_CE_BYTES     65536u
 
 #include "libtype.h"
 #include "libdef.h"
@@ -120,7 +122,6 @@ typedef struct __iso9660_node iso9660_node_t;
 
 struct __iso9660_node {
     vfs_inode_t inode;
-
     u64 data_offset;
     u64 dir_record_offset;
     iso9660_node_t* next_allocated;
@@ -142,11 +143,21 @@ typedef struct __iso9660_fsdata {
     u64 volume_size_bytes;
     u64 next_ino;
 
+    bool rock_ridge;
+    u8 susp_skip;
+
     iso9660_node_t* root_node;
     iso9660_node_t* allocated;
-
     iso9660_volume_primary_volume_descriptor_t pvd;
 } iso9660_fsdata_t;
+
+typedef struct {
+    char name[VFS_MAX_NAME];
+    u32 length;
+    bool present;
+    bool continued;
+    bool identified;
+} rr_result_t;
 
 void iso9660_destroy_unmounted(vfs_superblock_t* sb);
 bool iso9660_create(block_device_t* source, vfs_superblock_t** out);
