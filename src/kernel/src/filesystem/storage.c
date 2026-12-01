@@ -78,7 +78,12 @@ bool mount_nvme_device(const pci_device_t* device) {
     storage->next = nvme_storage_states;
     nvme_storage_states = storage;
 
-    if (!nvme_device_init(device, &storage->nvme) || !nvme_io_init(&storage->nvme) || !nvme_namespace_init(&storage->nvme, 0, &namespace_state->disk)) {
+    if (!nvme_device_init(device, &storage->nvme) || !nvme_io_init(&storage->nvme))
+        return false;
+
+    // TODO @since 01/12/2026 -- 02:26
+    // check if there even is an active namespace
+    if (!nvme_namespace_init(&storage->nvme, 0, &namespace_state->disk)) {
         kterm_printf("[storage]: nvme%llu initialization failed\n", index);
         return false;
     }

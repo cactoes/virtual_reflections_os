@@ -85,6 +85,9 @@ function Start-QEMU {
             $argument_list += @("-device", "ide-hd,drive=disk,bus=ahci.0")
         } elseif ($config["qemu_attack_vhd_target"] -eq "nvme") {
             $argument_list += @("-device", "nvme-ns,drive=disk,bus=nvme")
+        } elseif ($config["qemu_attack_vhd_target"] -in @("usb3")) {
+            $argument_list += @("-device", "qemu-xhci,id=xhci")
+            $argument_list += @("-device", "usb-storage,id=usb_disk,drive=disk,bus=xhci.0,port=1")
         }
     }
 
