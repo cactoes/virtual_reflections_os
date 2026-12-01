@@ -14,6 +14,7 @@
 #include "filesystem/vfs.h"
 #include "filesystem/initramfs.h"
 #include "pcie.h"
+#include "libmem.h"
 
 #include "driver/nvme.h"
 #include "filesystem/storage.h"
@@ -176,6 +177,88 @@ void virtual_core_entry(cpu_t* core) {
         cpu_idle();
 }
 
+static
+bool boot_cmdline_space(char c) {
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f';
+}
+
+static
+bool get_cmdline_root_id(const char* cmdline, char* out, u64 out_size) {
+    if (!out || !out_size)
+        return false;
+
+    out[0] = '\0';
+    if (!cmdline)
+        return false;
+
+    const char* value = nullptr;
+    u64 length = 0;
+    const char* cursor = cmdline;
+    while (*cursor) {
+        while (boot_cmdline_space(*cursor))
+            cursor++;
+
+        const char* argument = cursor;
+        while (*cursor && !boot_cmdline_space(*cursor))
+            cursor++;
+
+        const u64 argument_length = (u64)(cursor - argument);
+        if (argument_length >= 5u && memeq(argument, "root=", 5u)) {
+            value = argument + 5u;
+            length = argument_length - 5u;
+        }
+    }
+
+    if (!value)
+        return false;
+
+    if (!length || length >= out_size)
+        return false;
+
+    memcpy(out, value, length);
+    out[length] = '\0';
+    return true;
+}
+
+static
+bool get_boot_device(kboot_info_t* kboot_info, vfs_dirent_t* entry) {
+    char cmdline_bootuuid[128];
+    if (!get_cmdline_root_id(kboot_info->cmdline, cmdline_bootuuid, sizeof(cmdline_bootuuid)))
+        return false;
+
+    for (u64 index = 0; vfs_readdir("/mnt", index, entry); index++) {
+        if (entry->type != VFS_TYPE_DIR)
+            continue;
+
+        char file_path_buffer[VFS_MAX_PATH];
+        sprintf(file_path_buffer, sizeof(file_path_buffer), "/mnt/%s/BOOT/LIVEMEDIA", entry->name);
+
+        vfs_dentry_t* marker = vfs_resolve(file_path_buffer);
+        if (!marker || !marker->inode || marker->inode->type != VFS_TYPE_FILE)
+            continue;
+
+        vfs_file_t* pfile;
+        if (!vfs_open(file_path_buffer, VFS_OP_READ, &pfile))
+            continue;
+
+        char file_uuid_buffer[80];
+        const u64 size = vfs_read(pfile, file_uuid_buffer, sizeof(file_uuid_buffer));
+        if (size == 0) {
+            vfs_close(pfile);
+            continue;
+        }
+
+        file_uuid_buffer[size] = '\0';
+
+        vfs_close(pfile);
+
+        if (streq(cmdline_bootuuid, file_uuid_buffer))
+            return true;
+    }
+
+    return false;
+}
+
 __noreturn
 void virtual_kernel_entry(kboot_info_t kboot_info) {
     u64 extensions = cpu_get_processor_extensions();
@@ -247,6 +330,12 @@ void virtual_kernel_entry(kboot_info_t kboot_info) {
     // TODO @since 30/11/2026 -- 19:13
     // find boot disk and mount new root
     mount_storage_devices(&pci_devices);
+
+    vfs_dirent_t boot_device_entry;
+    if (!get_boot_device(&kboot_info, &boot_device_entry))
+        kterm_printf("[\x1b[90msystem\x1b[0m]: failed to find boot device\n");
+    else
+        kterm_printf("[\x1b[90msystem\x1b[0m]: boot device -> %s\n", boot_device_entry.name);
 
     // initial setup is done so we can kickoff the other cores if we have them
     cpu_enable_all_cores();
