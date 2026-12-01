@@ -83,6 +83,7 @@ u64 vfs_read(vfs_file_t* file, void* buffer, u64 size);
 u64 vfs_write(vfs_file_t* file, const void* buffer, u64 size);
 u64 vfs_get_size(vfs_file_t* file);
 bool vfs_mkdir(const char* path);
+bool vfs_readdir(const char* path, u64 index, vfs_dirent_t* out);
 void vfs_close(vfs_file_t* file);
 
 #endif // VFS_HP

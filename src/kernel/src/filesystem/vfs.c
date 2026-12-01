@@ -269,6 +269,21 @@ bool vfs_mkdir(const char* path) {
     return vtable->mkdir(parent->inode, name);
 }
 
+bool vfs_readdir(const char* path, u64 index, vfs_dirent_t* out) {
+    if (!path || !out)
+        return false;
+
+    vfs_dentry_t* dir = vfs_resolve(path);
+    if (!dir || !dir->inode)
+        return false;
+
+    vfs_inode_t* inode = dir->inode;
+    if (inode->type != VFS_TYPE_DIR || !inode->vtable || !inode->vtable->readdir)
+        return false;
+
+    return inode->vtable->readdir(inode, index, out);
+}
+
 void vfs_close(vfs_file_t* file) {
     if (!file)
         return;
