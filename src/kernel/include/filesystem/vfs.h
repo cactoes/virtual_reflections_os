@@ -14,7 +14,14 @@
 #define VFS_OP_READ      (1u << 0)
 #define VFS_OP_WRITE     (1u << 1)
 
+#define VFS_FD_STDOUT   (vfs_fd_t)1u
+#define VFS_FD_STDERR   (vfs_fd_t)2u
+#define VFS_FD_STDIN    (vfs_fd_t)3u
+#define VFS_FD_INVALID  (vfs_fd_t)((u64)-1)
+
 #include "libtype.h"
+
+typedef u64 vfs_fd_t;
 
 typedef struct __vfs_superblock vfs_superblock_t;
 typedef struct __vfs_inode vfs_inode_t;
@@ -84,13 +91,15 @@ vfs_dentry_t* vfs_resolve(const char* path);
 vfs_dentry_t* vfs_dentry_create(vfs_dentry_t* parent, const char* name, vfs_inode_t* inode);
 bool vfs_mount(const char* path, vfs_superblock_t* sb);
 
-bool vfs_open(const char* path, u32 flags, vfs_file_t** out);
-u64 vfs_read(vfs_file_t* file, void* buffer, u64 size);
-u64 vfs_write(vfs_file_t* file, const void* buffer, u64 size);
-u64 vfs_get_size(vfs_file_t* file);
+void vfs_bind();
+
+bool vfs_open(const char* path, u32 flags, vfs_fd_t* out);
+u64 vfs_read(vfs_fd_t file, void* buffer, u64 size);
+u64 vfs_write(vfs_fd_t file, const void* buffer, u64 size);
+u64 vfs_get_size(vfs_fd_t file);
 bool vfs_mkdir(const char* path);
 bool vfs_readdir(const char* path, u64 index, vfs_dirent_t* out);
-void vfs_close(vfs_file_t* file);
+void vfs_close(vfs_fd_t file);
 
 bool vfs_is_mounted(const vfs_superblock_t* sb);
 bool vfs_move_mount(const char* source_path, const char* target_path);

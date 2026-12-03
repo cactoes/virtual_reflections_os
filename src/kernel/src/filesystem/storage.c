@@ -281,7 +281,7 @@ bool get_boot_device(kboot_info_t* kboot_info, vfs_dirent_t* entry) {
         if (!marker || !marker->inode || marker->inode->type != VFS_TYPE_FILE)
             continue;
 
-        vfs_file_t* pfile;
+        vfs_fd_t pfile;
         if (!vfs_open(file_path_buffer, VFS_OP_READ, &pfile))
             continue;
 

@@ -26,7 +26,7 @@ typedef struct __splash_image {
 
 static
 bool load_splash(const char* path, splash_image_t* splash_image) {
-    vfs_file_t* pfile;
+    vfs_fd_t pfile;
     if (!vfs_open(path, VFS_OP_READ, &pfile))
         return false;
     
@@ -65,7 +65,7 @@ bool load_splash(const char* path, splash_image_t* splash_image) {
 
 static
 bool print_motd() {
-    vfs_file_t* pfile;
+    vfs_fd_t pfile;
     if (!vfs_open("/etc/motd", VFS_OP_READ, &pfile))
         return false;
 
@@ -225,6 +225,8 @@ void virtual_kernel_entry(kboot_info_t kboot_info) {
     (void)vthread_scheduler_init_local(&boot_thread, &idle_thread);
 
     (void)load_ramfs(&kboot_info);
+
+    vfs_bind();
 
     (void)framebuffer_init(&kboot_info.framebuffer, nullptr);
     framebuffer_clear(0x000000);

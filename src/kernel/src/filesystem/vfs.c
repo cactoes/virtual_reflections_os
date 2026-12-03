@@ -2,9 +2,12 @@
 #include "memory/generic.h"
 #include "libstring.h"
 #include "libmem.h"
+#include "thread.h"
+#include "processor/cpu_direct.h"
 
 static vfs_dentry_t* global_root;
 static bool root_switched;
+static hashmap_t kernel_file_handles;
 
 static
 vfs_dentry_t* follow_mounts(vfs_dentry_t* dentry) {
@@ -209,9 +212,53 @@ bool vfs_mount(const char* path, vfs_superblock_t* sb) {
     return true;
 }
 
+void vfs_bind() {
+    hashmap_init(&kernel_file_handles, 4, sizeof(void*));
+}
 
-bool vfs_open(const char* path, u32 flags, vfs_file_t** out) {
+static
+vfs_fd_t get_next_fd(hashmap_t* map) {
+    // optimize later ik its slow
+
+    vfs_fd_t fd;
+    vfs_file_t* out_file;
+    for (u64 i = VFS_FD_STDIN + 1; i < VFS_FD_INVALID; i++)
+        if (!hashmap_get(map, i, &out_file))
+            return i;
+
+    return VFS_FD_INVALID;
+}
+
+static
+hashmap_t* get_map_for_current_process() {
+    cpu_t* cpu = get_current_cpu();
+    vthread_t* thread = cpu->current_thread;
+    if (!thread || thread->process)
+        return nullptr;
+
+    hashmap_t* map = thread->context_type == VTHREAD_CONTEXT_KERNEL ? &kernel_file_handles : &thread->process->file_handles;
+    return map;
+}
+
+static
+vfs_file_t* get_file_from_fd(hashmap_t* map, vfs_fd_t fd) {
+    vfs_file_t* pfile;
+    if (!hashmap_get(map, fd, &pfile))
+        return nullptr;
+
+    return pfile;
+}
+
+bool vfs_open(const char* path, u32 flags, vfs_fd_t* out) {
     if (!out)
+        return false;
+
+    hashmap_t* map = get_map_for_current_process();
+    if (!map)
+        return false;
+
+    vfs_fd_t next_fd = get_next_fd(map);
+    if (next_fd == VFS_FD_INVALID)
         return false;
 
     vfs_dentry_t* dentry = vfs_resolve(path);
@@ -227,54 +274,81 @@ bool vfs_open(const char* path, u32 flags, vfs_file_t** out) {
     file->flags = flags;
     file->offset = 0;
 
-    *out = file;
+    if (!hashmap_insert(map, next_fd, &file))
+        return false;
+
+    *out = next_fd;
     return true;
 }
 
-u64 vfs_read(vfs_file_t* file, void* buffer, u64 size) {
-    if (!file || (!buffer && size != 0))
+u64 vfs_read(vfs_fd_t file, void* buffer, u64 size) {
+    if ((!buffer && size != 0))
         return 0;
 
-    if (!(file->flags & VFS_OP_READ))
+    hashmap_t* map = get_map_for_current_process();
+    if (!map)
         return 0;
 
-    vfs_inode_t* inode = file->dentry->inode;
+    vfs_file_t* pfile = get_file_from_fd(map, file);
+    if (!pfile)
+        return 0;
+
+    if (!(pfile->flags & VFS_OP_READ))
+        return 0;
+
+    vfs_inode_t* inode = pfile->dentry->inode;
     if (inode->type == VFS_TYPE_DIR)
         return 0;
 
     if (!inode->vtable || !inode->vtable->read)
         return 0;
 
-    const u64 count = inode->vtable->read(inode, file->offset, buffer, size);
+    const u64 count = inode->vtable->read(inode, pfile->offset, buffer, size);
     if (count > 0)
-        file->offset += (u64)count;
+        pfile->offset += (u64)count;
 
     return count;
 }
 
-u64 vfs_write(vfs_file_t* file, const void* buffer, u64 size) {
-    if (!file || (!buffer && size != 0))
+u64 vfs_write(vfs_fd_t file, const void* buffer, u64 size) {
+    if ((!buffer && size != 0))
         return 0;
 
-    if (!(file->flags & VFS_OP_WRITE))
+    hashmap_t* map = get_map_for_current_process();
+    if (!map)
         return 0;
 
-    vfs_inode_t* inode = file->dentry->inode;
+    vfs_file_t* pfile = get_file_from_fd(map, file);
+    if (!pfile)
+        return 0;
+
+    if (!(pfile->flags & VFS_OP_WRITE))
+        return 0;
+
+    vfs_inode_t* inode = pfile->dentry->inode;
     if (inode->type == VFS_TYPE_DIR)
         return 0;
 
     if (!inode->vtable || !inode->vtable->write)
         return 0;
 
-    const u64 count = inode->vtable->write(inode, file->offset, buffer, size);
+    const u64 count = inode->vtable->write(inode, pfile->offset, buffer, size);
     if (count > 0)
-        file->offset += (u64)count;
+        pfile->offset += (u64)count;
 
     return count;
 }
 
-u64 vfs_get_size(vfs_file_t* file) {
-    const vfs_inode_t* inode = file->dentry->inode;
+u64 vfs_get_size(vfs_fd_t file) {
+    hashmap_t* map = get_map_for_current_process();
+    if (!map)
+        return 0;
+
+    vfs_file_t* pfile = get_file_from_fd(map, file);
+    if (!pfile)
+        return 0;
+
+    const vfs_inode_t* inode = pfile->dentry->inode;
     if (inode->type == VFS_TYPE_DIR)
         return 0;
 
@@ -357,11 +431,18 @@ bool vfs_readdir(const char* path, u64 index, vfs_dirent_t* out) {
     return inode->vtable->readdir(inode, index, out);
 }
 
-void vfs_close(vfs_file_t* file) {
-    if (!file)
+void vfs_close(vfs_fd_t file) {
+    hashmap_t* map = get_map_for_current_process();
+    if (!map)
         return;
 
-    kfree(file);
+    vfs_file_t* pfile = get_file_from_fd(map, file);
+    if (!pfile)
+        return;
+
+    (void)hashmap_remove(map, file);
+
+    kfree(pfile);
 }
 
 bool vfs_switch_root(const char* new_root_path, vfs_superblock_t* mounts_fs) {
