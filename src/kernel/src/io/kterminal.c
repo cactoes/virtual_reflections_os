@@ -1,6 +1,8 @@
 #include "io/kterminal.h"
 #include "graphics/framebuffer.h"
 #include "libstring.h"
+#include "memory/generic.h"
+#include "libmem.h"
 
 static kterminal_t* global_kterminal;
 
@@ -158,7 +160,6 @@ void kterm_consume_ansi(kterminal_t* term, u8 ch) {
     }
 }
 
-static
 bool kterm_write(kterminal_t* term, const char* text, u64 length) {
     if (!term || !term->initialized || (!text && length != 0))
         return false;
@@ -243,8 +244,92 @@ bool kterm_print(kterminal_t* term, const char* text) {
     return kterm_write(term, text, length);
 }
 
+static
+vfs_inode_t* dev_tty_find(vfs_inode_t* dir, const char* name) {
+    if (!dir || dir->type != VFS_TYPE_DIR || !dir->private_data || !name)
+        return nullptr;
+
+    kterm_dev_state_t* state = dir->private_data;
+    if (streq(name, "tty"))
+        return &state->tty_inode;
+
+    return nullptr;
+}
+
+static
+bool dev_tty_readdir(vfs_inode_t* dir, u64 index, vfs_dirent_t* out) {
+    if (!dir || dir->type != VFS_TYPE_DIR || !dir->private_data || !out || index != 0)
+        return false;
+
+    memzero(out, sizeof(vfs_dirent_t));
+    memcpy(out->name, "tty", sizeof("tty"));
+    out->type = VFS_TYPE_DEVICE;
+    out->ino = 2;
+    return true;
+}
+
+static
+u64 dev_tty_write(vfs_inode_t* inode, u64 offset, const void* buffer, u64 size) {
+    (void)offset;
+    if (!inode || inode->type != VFS_TYPE_DEVICE || !inode->private_data || (!buffer && size != 0))
+        return 0;
+
+    if (size >= KTERM_PRINTF_BUFFER_SIZE)
+        size = KTERM_PRINTF_BUFFER_SIZE;
+
+    return kterm_write(global_kterminal, buffer, size) ? size : 0;
+}
+
+static const vfs_inode_vtable_t devfs_vtable = {
+    .find = dev_tty_find,
+    .read = nullptr,
+    .write = dev_tty_write,
+    .readdir = dev_tty_readdir,
+    .mkdir = nullptr
+};
+
 void kterm_bind(kterminal_t* term) {
     global_kterminal = term;
+}
+
+bool kterm_bind_device(const char* path) {
+    kterm_dev_state_t* state = kalloc(sizeof(*state));
+    if (!state)
+        return false;
+    memzero(state, sizeof(kterm_dev_state_t));
+
+    state->sb.private_data = state;
+
+    state->root_inode.ino = 1;
+    state->root_inode.type = VFS_TYPE_DIR;
+    state->root_inode.sb = &state->sb;
+    state->root_inode.vtable = &devfs_vtable;
+    state->root_inode.private_data = state;
+
+    state->tty_inode.ino = 2;
+    state->tty_inode.type = VFS_TYPE_DEVICE;
+    state->tty_inode.sb = &state->sb;
+    state->tty_inode.vtable = &devfs_vtable;
+    state->tty_inode.private_data = state;
+
+    state->sb.root = vfs_dentry_create(nullptr, "/", &state->root_inode);
+    if (!state->sb.root) {
+        kfree(state);
+        return false;
+    }
+
+    if (!vfs_mount(path, &state->sb)) {
+        kfree(state->sb.root);
+        kfree(state);
+        return false;
+    }
+
+    if (!vfs_open_ex("/dev/tty", VFS_OP_READ, VFS_FD_STDIN) ||
+        !vfs_open_ex("/dev/tty", VFS_OP_WRITE, VFS_FD_STDOUT) ||
+        !vfs_open_ex("/dev/tty", VFS_OP_WRITE, VFS_FD_STDERR))
+        return false;
+
+    return true;
 }
 
 bool kterm_printf(const char* fmt, ...) {

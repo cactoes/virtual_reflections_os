@@ -91,9 +91,10 @@ vfs_dentry_t* vfs_resolve(const char* path);
 vfs_dentry_t* vfs_dentry_create(vfs_dentry_t* parent, const char* name, vfs_inode_t* inode);
 bool vfs_mount(const char* path, vfs_superblock_t* sb);
 
-void vfs_bind();
+void vfs_init();
 
 bool vfs_open(const char* path, u32 flags, vfs_fd_t* out);
+bool vfs_open_ex(const char* path, u32 flags, vfs_fd_t fd);
 u64 vfs_read(vfs_fd_t file, void* buffer, u64 size);
 u64 vfs_write(vfs_fd_t file, const void* buffer, u64 size);
 u64 vfs_get_size(vfs_fd_t file);

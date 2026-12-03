@@ -212,7 +212,7 @@ bool vfs_mount(const char* path, vfs_superblock_t* sb) {
     return true;
 }
 
-void vfs_bind() {
+void vfs_init() {
     hashmap_init(&kernel_file_handles, 4, sizeof(void*));
 }
 
@@ -278,6 +278,34 @@ bool vfs_open(const char* path, u32 flags, vfs_fd_t* out) {
         return false;
 
     *out = next_fd;
+    return true;
+}
+
+bool vfs_open_ex(const char* path, u32 flags, vfs_fd_t fd) {
+    hashmap_t* map = get_map_for_current_process();
+    if (!map)
+        return false;
+
+    vfs_file_t* _pfile;
+    if (hashmap_get(map, fd, &_pfile))
+        return false;
+
+    vfs_dentry_t* dentry = vfs_resolve(path);
+    if (!dentry)
+        return false;
+
+    vfs_file_t* file = kalloc(sizeof(vfs_file_t));
+    if (!file)
+        return false;
+
+    memzero(file, sizeof(vfs_file_t));
+    file->dentry = dentry;
+    file->flags = flags;
+    file->offset = 0;
+
+    if (!hashmap_insert(map, fd, &file))
+        return false;
+
     return true;
 }
 

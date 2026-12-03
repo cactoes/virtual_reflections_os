@@ -15,6 +15,7 @@
 #include "filesystem/initramfs.h"
 #include "pcie.h"
 #include "libmem.h"
+#include "libio.h"
 
 #include "driver/nvme.h"
 #include "filesystem/storage.h"
@@ -85,7 +86,7 @@ bool print_motd() {
 
     vfs_close(pfile);
 
-    kterm_printf("[\x1b[90msystem\x1b[0m (motd)]: %s\n", motd);
+    fprintf(stdout, "[\x1b[90msystem\x1b[0m (motd)]: %s\n", motd);
 
     kfree(motd);
 
@@ -226,7 +227,7 @@ void virtual_kernel_entry(kboot_info_t kboot_info) {
 
     (void)load_ramfs(&kboot_info);
 
-    vfs_bind();
+    vfs_init();
 
     (void)framebuffer_init(&kboot_info.framebuffer, nullptr);
     framebuffer_clear(0x000000);
@@ -249,10 +250,13 @@ void virtual_kernel_entry(kboot_info_t kboot_info) {
 
     mount_storage_devices(&pci_devices);
     if (!remount_root(&kboot_info)) {
-        kterm_printf("[\x1b[90msystem\x1b[0m]: no valid root!\n", buffer);
+        kterm_printf("[\x1b[90msystem\x1b[0m]: no valid root!\n");
         // maybe provide a backup shell? for fixing stuff?
         cpu_hang();
     }
+
+    if (!kterm_bind_device("/dev"))
+        kterm_printf("[\x1b[90msystem\x1b[0m]: failed to bind ktty\n");
 
     // initial setup is done so we can kickoff the other cores if we have them
     cpu_enable_all_cores();
@@ -262,13 +266,13 @@ void virtual_kernel_entry(kboot_info_t kboot_info) {
     // setup other more software related code: nic, i/o etc
 
     if (!print_motd())
-        kterm_printf("[\x1b[90msystem\x1b[0m]: failed to load motd\n", buffer);
+        fprintf(stderr, "[\x1b[90msystem\x1b[0m]: failed to load motd\n");
 
     splash_image_t splash_image;
     if (load_splash("/etc/splash.bin", &splash_image))
         start_render_splash_loop(&splash_image);
 
-    kterm_printf("[\x1b[90msystem\x1b[0m]: failed to load splash\n", buffer);
+    fprintf(stderr, "[\x1b[90msystem\x1b[0m]: failed to load splash\n");
 
     // [incase the splash image doesnt work, it should to basically the same]
     // fallback to here since we need some variables n stuff from it

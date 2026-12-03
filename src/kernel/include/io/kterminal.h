@@ -20,6 +20,7 @@
 #define KTERM_PRINTF_BUFFER_SIZE 1024u
 
 #include "libtype.h"
+#include "filesystem/vfs.h"
 
 typedef struct __kterminal {
     u64 columns;
@@ -46,8 +47,16 @@ typedef struct __kterminal {
     bool ansi_have_digit;
 } kterminal_t;
 
+typedef struct __kterm_dev_state {
+    vfs_superblock_t sb;
+    vfs_inode_t root_inode;
+    vfs_inode_t tty_inode;
+} kterm_dev_state_t;
+
+bool kterm_write(kterminal_t* term, const char* text, u64 length);
 bool kterm_init(kterminal_t* term);
 void kterm_bind(kterminal_t* term);
+bool kterm_bind_device(const char* path);
 bool kterm_printf(const char* fmt, ...);
 
 #endif // KTERMINAL_H
