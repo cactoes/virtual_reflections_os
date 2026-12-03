@@ -4,8 +4,6 @@
 #include "processor/cpu_direct.h"
 #include "sync/spinlock.h"
 #include "memory/generic.h"
-#include "io/debug.h"
-#include "libdef.h"
 
 #if CPU_ARCHITECTURE == CPU_ARCH_AMD64
 #include "processor/amd64_interrupt.h"
@@ -314,4 +312,14 @@ bool vthread_create_user(process_t* process, i64(*entry)(void), vthread_t* vthre
     vthread->kernel_stack_top = kernel_stack_top;
 
     return true;
+}
+
+__noreturn
+void vthread_force_schedule() {
+#if CPU_ARCHITECTURE == CPU_ARCH_AMD64
+    __asm__ volatile ("int %0" :: "i"(SCHEDULER_VECTOR) : "memory");
+#else
+#endif
+    while (true)
+        ;
 }

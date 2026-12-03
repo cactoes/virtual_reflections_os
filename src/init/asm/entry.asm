@@ -5,5 +5,6 @@ section .text
 _entry:
     call main
 
-    mov rax, 0
+    mov rdi, rax
+    mov rax, 1
     syscall

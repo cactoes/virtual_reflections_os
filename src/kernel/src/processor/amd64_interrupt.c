@@ -26,6 +26,9 @@ interrupt_frame_t* amd64_interrupt_stub(interrupt_frame_t* frame) {
         return frame;
 
     switch (vector) {
+        case SCHEDULER_VECTOR: {
+            return vthread_schedule(frame);
+        }
         case AMD64_LAPIC_TIMER_VECTOR: {
             amd64_lapic_timer_handle_interrupt();
             return vthread_schedule(frame);

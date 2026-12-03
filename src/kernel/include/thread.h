@@ -10,7 +10,10 @@
 
 #define VTHREAD_STACK_SIZE 0x1000
 
+#define SCHEDULER_VECTOR 0x81
+
 #include "libtype.h"
+#include "libdef.h"
 #include "process.h"
 
 typedef u64 vthread_handle_t;
@@ -63,5 +66,8 @@ void* vthread_schedule(void* frame);
 bool vthread_scheduler_init_local(vthread_t* initial_thread, vthread_t* idle_thread);
 bool vthread_create_kernel(process_t* process, void* entry, vthread_t* vthread);
 bool vthread_create_user(process_t* process, i64(*entry)(void), vthread_t* vthread);
+
+__noreturn
+void vthread_force_schedule();
 
 #endif // THREAD_H

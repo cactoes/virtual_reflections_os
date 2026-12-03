@@ -30,7 +30,7 @@ bool load_splash(const char* path, splash_image_t* splash_image) {
     vfs_fd_t pfile;
     if (!vfs_open(path, VFS_OP_READ, &pfile))
         return false;
-    
+
     if (vfs_read(pfile, &splash_image->width, sizeof(u64)) != sizeof(u64)) {
         vfs_close(pfile);
         return false;
@@ -260,6 +260,10 @@ void virtual_kernel_entry(kboot_info_t kboot_info) {
 
     // initial setup is done so we can kickoff the other cores if we have them
     cpu_enable_all_cores();
+
+    process_t process;
+    const bool start_result = start_remote_process_fresh("/sbin/init", &process);
+    kdbg_printf("process start: %s\n", start_result ? "ok" : "error");
 
     // TODO @since 27/11/2026 -- 23:55
     // setup drivers: networking, i/o
