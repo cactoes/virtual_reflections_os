@@ -222,7 +222,7 @@ vfs_fd_t get_next_fd(hashmap_t* map) {
 
     vfs_fd_t fd;
     vfs_file_t* out_file;
-    for (u64 i = VFS_FD_STDIN + 1; i < VFS_FD_INVALID; i++)
+    for (u64 i = VFS_FD_STDERR + 1; i < VFS_FD_INVALID; i++)
         if (!hashmap_get(map, i, &out_file))
             return i;
 

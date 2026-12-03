@@ -14,9 +14,9 @@
 #define VFS_OP_READ      (1u << 0)
 #define VFS_OP_WRITE     (1u << 1)
 
-#define VFS_FD_STDOUT   (vfs_fd_t)1u
-#define VFS_FD_STDERR   (vfs_fd_t)2u
-#define VFS_FD_STDIN    (vfs_fd_t)3u
+#define VFS_FD_STDIN    (vfs_fd_t)1u
+#define VFS_FD_STDOUT   (vfs_fd_t)2u
+#define VFS_FD_STDERR   (vfs_fd_t)3u
 #define VFS_FD_INVALID  (vfs_fd_t)((u64)-1)
 
 #include "libtype.h"
