@@ -9,4 +9,5 @@ build_component() {
     make -C "$2" -j$(nproc) build
 }
 
+build_component "sbin/init" src/init
 build_component "Kernel" src/kernel
