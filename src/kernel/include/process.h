@@ -161,6 +161,7 @@ typedef struct __process {
     hashmap_t file_handles;
 } process_t;
 
-bool start_remote_process_fresh(const char* path, process_t* process);
+bool process_spawn(const char* path, process_t* process);
+bool process_cleanup(process_t* process);
 
 #endif // PROCESS_H

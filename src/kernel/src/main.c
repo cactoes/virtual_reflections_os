@@ -262,7 +262,7 @@ void virtual_kernel_entry(kboot_info_t kboot_info) {
     cpu_enable_all_cores();
 
     process_t process;
-    const bool start_result = start_remote_process_fresh("/sbin/init", &process);
+    const bool start_result = process_spawn("/sbin/init", &process);
     kdbg_printf("process start: %s\n", start_result ? "ok" : "error");
 
     // TODO @since 27/11/2026 -- 23:55
