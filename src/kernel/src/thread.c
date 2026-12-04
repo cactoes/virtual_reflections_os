@@ -269,6 +269,8 @@ bool vthread_create_user(process_t* process, i64(*entry)(void), vthread_t* vthre
     void* original_page_table = cpu_select_page_table(page_table_phys);
     void* user_stack_base = virtual_alloc_aligned(&process->user_heap, VTHREAD_STACK_SIZE, 16);
     if (!user_stack_base) {
+        (void)cpu_select_page_table(original_page_table);
+        spinlock_unlock_irqrestore(&process->lock, flags);
         kfree(kernel_stack_base);
         return false;
     }
@@ -276,7 +278,9 @@ bool vthread_create_user(process_t* process, i64(*entry)(void), vthread_t* vthre
 
 #if CPU_ARCHITECTURE == CPU_ARCH_AMD64
     if (!vmm_map_4kb((void*)USER_SPACE_STUBS_START, (void*)LNK_USERSTUB_START_PHYS, VMEM_USER_CODE)) {
-        virtual_free(&process->user_heap, user_stack_base);
+        (void)virtual_free(&process->user_heap, user_stack_base);
+        (void)cpu_select_page_table(original_page_table);
+        spinlock_unlock_irqrestore(&process->lock, flags);
         kfree(kernel_stack_base);
         return false;
     }
@@ -287,11 +291,8 @@ bool vthread_create_user(process_t* process, i64(*entry)(void), vthread_t* vthre
     u64* user_stack_top = (u64*)((u64)user_stack_base + VTHREAD_STACK_SIZE);
 
 #if CPU_ARCHITECTURE == CPU_ARCH_AMD64
-    const u64 stub_offset =
-        (u64)KERNEL_VIRT_TO_PHYS(vthread_user_entry) -
-        (u64)LNK_USERSTUB_START_PHYS;
-
-    u64* sp = amd64_insert_user_trap_frame(kernel_stack_top, user_stack_top, (void*)((u64)USER_SPACE_STUBS_START + stub_offset), entry);
+    const u64 stub_offset = (u64)KERNEL_VIRT_TO_PHYS(vthread_user_entry) - (u64)LNK_USERSTUB_START_PHYS;
+    u64* sp = amd64_insert_user_trap_frame(kernel_stack_top, user_stack_top, (void*)((u64)USER_SPACE_STUBS_START + stub_offset), (void*)entry);
 #else
     u64* sp = user_stack_top;
 #endif
@@ -303,13 +304,13 @@ bool vthread_create_user(process_t* process, i64(*entry)(void), vthread_t* vthre
     vthread->handle = (vthread_handle_t)vthread;
     vthread->state = VTHREAD_UNKNOWN;
     vthread->process = process;
-    vthread->entry = entry;
+    vthread->entry = (void*)entry;
     vthread->context = sp;
-    vthread->stack_base = user_stack_top;
+    vthread->stack_base = (void*)user_stack_top;
     vthread->stack_top = (void*)user_stack_top;
     vthread->context_type = VTHREAD_CONTEXT_USER;
-    vthread->kernel_stack_base = kernel_stack_base;
-    vthread->kernel_stack_top = kernel_stack_top;
+    vthread->kernel_stack_base = (void*)kernel_stack_base;
+    vthread->kernel_stack_top = (void*)kernel_stack_top;
 
     return true;
 }
