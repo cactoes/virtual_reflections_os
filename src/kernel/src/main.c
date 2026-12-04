@@ -94,7 +94,7 @@ bool print_motd() {
 }
 
 static
-void start_render_splash_loop(splash_image_t* splash_image) {
+void start_render_splash_loop(bool* keep_alive, splash_image_t* splash_image) {
     const i64 x = ((i64)framebuffer_width() - (i64)splash_image->width) / 2;
     const i64 y = ((i64)framebuffer_height() - (i64)splash_image->height) / 2;
 
@@ -115,7 +115,7 @@ void start_render_splash_loop(splash_image_t* splash_image) {
     u32 dot_count = 0;
     u64 last_update = get_local_timer_ticks();
 
-    while (true) {
+    while (*keep_alive) {
         for (u32 i = 0; i < 3; i++)
             booting[7 + i] = (i < dot_count) ? '.' : ' ';
 
@@ -130,6 +130,7 @@ void start_render_splash_loop(splash_image_t* splash_image) {
     }
 }
 
+static
 bool load_ramfs(kboot_info_t* kboot_info) {
     void* initramfs_start = nullptr;
     u64 initramfs_size = 0;
@@ -160,9 +161,26 @@ bool load_ramfs(kboot_info_t* kboot_info) {
 }
 
 __noreturn
+static
 void idle_thread_entry() {
     while (true)
         cpu_idle();
+}
+
+static bool keep_render_splash_alive;
+
+static
+void splash_render_thread_entry() {
+    keep_render_splash_alive = true;
+
+    splash_image_t splash_image;
+    if (load_splash("/etc/splash.bin", &splash_image)) {
+        start_render_splash_loop(&keep_render_splash_alive, &splash_image);
+        return;
+    }
+
+    fprintf(stderr, "[\x1b[90msystem\x1b[0m]: failed to load splash\n");
+    return;
 }
 
 __noreturn
@@ -261,9 +279,9 @@ void virtual_kernel_entry(kboot_info_t kboot_info) {
     // initial setup is done so we can kickoff the other cores if we have them
     cpu_enable_all_cores();
 
-    process_t process;
-    const bool start_result = process_spawn("/sbin/init", &process);
-    kdbg_printf("process start: %s\n", start_result ? "ok" : "error");
+    vthread_t splash_render_thread;
+    if (vthread_create_kernel(nullptr, splash_render_thread_entry, &splash_render_thread))
+        (void)vthread_enqueue(&splash_render_thread);
 
     // TODO @since 27/11/2026 -- 23:55
     // setup drivers: networking, i/o
@@ -272,15 +290,14 @@ void virtual_kernel_entry(kboot_info_t kboot_info) {
     if (!print_motd())
         fprintf(stderr, "[\x1b[90msystem\x1b[0m]: failed to load motd\n");
 
-    splash_image_t splash_image;
-    if (load_splash("/etc/splash.bin", &splash_image))
-        start_render_splash_loop(&splash_image);
+    process_t process;
+    const bool start_result = process_spawn("/sbin/init", &process);
+    if (start_result) {
+        keep_render_splash_alive = false;
+        framebuffer_clear(0x000000);
+    }
 
-    fprintf(stderr, "[\x1b[90msystem\x1b[0m]: failed to load splash\n");
-
-    // [incase the splash image doesnt work, it should to basically the same]
-    // fallback to here since we need some variables n stuff from it
-    // its also the entrypoint for the boot thread, so just idle if we get to this point
+    // make sure we keep this alive
     while (true)
         cpu_idle();
 }

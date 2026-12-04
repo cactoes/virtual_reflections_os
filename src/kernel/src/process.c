@@ -13,6 +13,7 @@
 #include "processor/amd64_vmm.h"
 #include "processor/amd64_tlb.h"
 #include "processor/amd64_linker.h"
+#include "processor/amd64_cpu.h"
 #endif
 
 static const u8 elf_expected_identity[] = {
