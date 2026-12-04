@@ -159,6 +159,8 @@ typedef struct __process {
     virtual_heap_t user_heap;
     spinlock_t lock;
     hashmap_t file_handles;
+
+    struct __vthread* main_thread;
 } process_t;
 
 bool process_spawn(const char* path, process_t* process);

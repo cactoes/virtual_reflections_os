@@ -167,6 +167,7 @@ void idle_thread_entry() {
         cpu_idle();
 }
 
+// atomic?
 static bool keep_render_splash_alive;
 
 static

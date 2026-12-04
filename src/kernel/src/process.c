@@ -345,8 +345,6 @@ bool process_spawn(const char* path, process_t* process) {
         return false;
     }
 
-    process->id = get_new_pid();
-
     if (!vthread_enqueue(thread)) {
         kfree(thread->kernel_stack_base);
         kfree(thread);
@@ -358,6 +356,9 @@ bool process_spawn(const char* path, process_t* process) {
 
     kfree(file_data);
     vfs_close(pfile);
+
+    process->id = get_new_pid();
+    process->main_thread = thread;
 
     return true;
 }
