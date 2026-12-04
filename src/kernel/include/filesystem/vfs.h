@@ -20,6 +20,7 @@
 #define VFS_FD_INVALID  (vfs_fd_t)((u64)-1)
 
 #include "libtype.h"
+#include "libmap.h"
 
 typedef u64 vfs_fd_t;
 
@@ -100,6 +101,7 @@ u64 vfs_write(vfs_fd_t file, const void* buffer, u64 size);
 u64 vfs_get_size(vfs_fd_t file);
 bool vfs_mkdir(const char* path);
 bool vfs_readdir(const char* path, u64 index, vfs_dirent_t* out);
+void vfs_close_ex(hashmap_t* map, vfs_fd_t file);
 void vfs_close(vfs_fd_t file);
 
 bool vfs_is_mounted(const vfs_superblock_t* sb);

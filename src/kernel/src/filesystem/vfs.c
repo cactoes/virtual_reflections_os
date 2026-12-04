@@ -459,18 +459,21 @@ bool vfs_readdir(const char* path, u64 index, vfs_dirent_t* out) {
     return inode->vtable->readdir(inode, index, out);
 }
 
-void vfs_close(vfs_fd_t file) {
-    hashmap_t* map = get_map_for_current_process();
-    if (!map)
-        return;
-
+void vfs_close_ex(hashmap_t* map, vfs_fd_t file) {
     vfs_file_t* pfile = get_file_from_fd(map, file);
     if (!pfile)
         return;
 
     (void)hashmap_remove(map, file);
-
     kfree(pfile);
+}
+
+void vfs_close(vfs_fd_t file) {
+    hashmap_t* map = get_map_for_current_process();
+    if (!map)
+        return;
+
+    vfs_close_ex(map, file);
 }
 
 bool vfs_switch_root(const char* new_root_path, vfs_superblock_t* mounts_fs) {
