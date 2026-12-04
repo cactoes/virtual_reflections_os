@@ -1,5 +1,16 @@
 #include "libtype.h"
 
+u64 __atomic_fetch64_impl(volatile u64* ptr) {
+    u64 value;
+    __asm__ volatile(
+        "movq %1, %0"
+        : "=r" (value)
+        : "m" (*ptr)
+        : "memory"
+    );
+    return value;
+}
+
 u32 __atomic_fetch32_impl(volatile u32* ptr) {
     u32 value;
     __asm__ volatile(
@@ -9,6 +20,15 @@ u32 __atomic_fetch32_impl(volatile u32* ptr) {
         : "memory"
     );
     return value;
+}
+
+void __atomic_store64_impl(volatile u64* ptr, u64 value) {
+    __asm__ volatile(
+        "movq %1, %0"
+        : "=m" (*ptr)
+        : "r" (value)
+        : "memory"
+    );
 }
 
 void __atomic_store32_impl(volatile u32* ptr, u32 value) {

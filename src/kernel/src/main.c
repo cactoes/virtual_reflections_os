@@ -16,8 +16,7 @@
 #include "pcie.h"
 #include "libmem.h"
 #include "libio.h"
-
-#include "driver/nvme.h"
+#include "libatomic.h"
 #include "filesystem/storage.h"
 
 typedef struct __splash_image {
@@ -93,8 +92,11 @@ bool print_motd() {
     return true;
 }
 
+static bool keep_render_splash_alive;
+static bool render_splash_finished;
+
 static
-void start_render_splash_loop(bool* keep_alive, splash_image_t* splash_image) {
+void start_render_splash_loop(splash_image_t* splash_image) {
     const i64 x = ((i64)framebuffer_width() - (i64)splash_image->width) / 2;
     const i64 y = ((i64)framebuffer_height() - (i64)splash_image->height) / 2;
 
@@ -115,7 +117,7 @@ void start_render_splash_loop(bool* keep_alive, splash_image_t* splash_image) {
     u32 dot_count = 0;
     u64 last_update = get_local_timer_ticks();
 
-    while (*keep_alive) {
+    while (keep_render_splash_alive) {
         for (u32 i = 0; i < 3; i++)
             booting[7 + i] = (i < dot_count) ? '.' : ' ';
 
@@ -128,6 +130,8 @@ void start_render_splash_loop(bool* keep_alive, splash_image_t* splash_image) {
         last_update = get_local_timer_ticks();
         dot_count = (dot_count + 1) % 4;
     }
+
+    atomic_store64((void*)&render_splash_finished, 1);
 }
 
 static
@@ -167,16 +171,14 @@ void idle_thread_entry() {
         cpu_idle();
 }
 
-// atomic?
-static bool keep_render_splash_alive;
-
 static
 void splash_render_thread_entry() {
     keep_render_splash_alive = true;
+    render_splash_finished = false;
 
     splash_image_t splash_image;
     if (load_splash("/etc/splash.bin", &splash_image)) {
-        start_render_splash_loop(&keep_render_splash_alive, &splash_image);
+        start_render_splash_loop(&splash_image);
         return;
     }
 
@@ -295,7 +297,12 @@ void virtual_kernel_entry(kboot_info_t kboot_info) {
     const bool start_result = process_spawn("/sbin/init", &process);
     if (start_result) {
         keep_render_splash_alive = false;
+        while (!atomic_fetch64((void*)&render_splash_finished))
+            cpu_idle();
+
         framebuffer_clear(0x000000);
+    } else {
+        fprintf(stderr, "[\x1b[90msystem\x1b[0m]: failed to find /sbin/init !!!\n");
     }
 
     // make sure we keep this alive
