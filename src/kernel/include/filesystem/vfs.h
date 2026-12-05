@@ -21,6 +21,7 @@
 
 #include "libtype.h"
 #include "libmap.h"
+#include "process.h"
 
 typedef u64 vfs_fd_t;
 
@@ -79,6 +80,7 @@ struct __vfs_file {
     vfs_dentry_t* dentry;
     u64 offset;
     u32 flags;
+    u64 refs;
 };
 
 typedef struct __root_mount_move {
@@ -107,5 +109,7 @@ void vfs_close(vfs_fd_t file);
 bool vfs_is_mounted(const vfs_superblock_t* sb);
 bool vfs_move_mount(const char* source_path, const char* target_path);
 bool vfs_switch_root(const char* new_root_path, vfs_superblock_t* mounts_fs);
+
+bool vfs_copy_file_handles(process_t* source, process_t* target);
 
 #endif // VFS_HP

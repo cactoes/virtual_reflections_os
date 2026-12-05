@@ -359,6 +359,7 @@ bool process_spawn(const char* path, process_t* process) {
 
     process->id = get_new_pid();
     process->main_thread = thread;
+    (void)hashmap_init(&process->file_handles, 4, sizeof(void*));
 
     return true;
 }

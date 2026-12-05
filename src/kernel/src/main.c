@@ -282,6 +282,8 @@ void virtual_kernel_entry(kboot_info_t kboot_info) {
     // initial setup is done so we can kickoff the other cores if we have them
     cpu_enable_all_cores();
 
+    u64 start_ms = get_local_timer_ticks();
+
     vthread_t splash_render_thread;
     if (vthread_create_kernel(nullptr, splash_render_thread_entry, &splash_render_thread))
         (void)vthread_enqueue(&splash_render_thread);
@@ -289,19 +291,28 @@ void virtual_kernel_entry(kboot_info_t kboot_info) {
     // TODO @since 27/11/2026 -- 23:55
     // setup drivers: networking, i/o
     // setup other more software related code: nic, i/o etc
+    // setup HPET or hardware timer / clock
 
     if (!print_motd())
         fprintf(stderr, "[\x1b[90msystem\x1b[0m]: failed to load motd\n");
 
-    process_t process;
-    const bool start_result = process_spawn("/sbin/init", &process);
-    if (start_result) {
-        keep_render_splash_alive = false;
-        while (!atomic_fetch64((void*)&render_splash_finished))
-            cpu_idle();
+    while (start_ms + 2000 > get_local_timer_ticks())
+        cpu_idle();
 
-        framebuffer_clear(0x000000);
+    keep_render_splash_alive = false;
+    while (!atomic_fetch64((void*)&render_splash_finished))
+        cpu_idle();
+
+    process_t process;
+    bool start_result = process_spawn("/sbin/init", &process);
+    if (start_result)
+        start_result = vfs_copy_file_handles(nullptr, &process);
+
+    if (start_result) {
+        i64 x_start = framebuffer_width() / KTERM_VIEWPORT_WIDTH_DIVISOR;
+        framebuffer_fill_rect(x_start, 0, framebuffer_width(), framebuffer_height(), 0x000000);
     } else {
+
         fprintf(stderr, "[\x1b[90msystem\x1b[0m]: failed to find /sbin/init !!!\n");
     }
 

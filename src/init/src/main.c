@@ -1,7 +1,98 @@
 #include "libtype.h"
 
+static inline
+u64 syscall0(u64 n) {
+    __asm__ volatile(
+        "syscall"
+        : "+a"(n)
+        :
+        : "rcx", "r11", "memory"
+    );
+    return n;
+}
+
+static inline
+u64 syscall1(u64 n, u64 a1) {
+    __asm__ volatile(
+        "syscall"
+        : "+a"(n)
+        : "D"(a1)
+        : "rcx", "r11", "memory"
+    );
+    return n;
+}
+
+static inline
+u64 syscall2(u64 n, u64 a1, u64 a2) {
+    __asm__ volatile(
+        "syscall"
+        : "+a"(n)
+        : "D"(a1), "S"(a2)
+        : "rcx", "r11", "memory"
+    );
+    return n;
+}
+
+static inline
+u64 syscall3(u64 n, u64 a1, u64 a2, u64 a3) {
+    __asm__ volatile(
+        "syscall"
+        : "+a"(n)
+        : "D"(a1), "S"(a2), "d"(a3)
+        : "rcx", "r11", "memory"
+    );
+    return n;
+}
+
+static inline
+u64 syscall4(u64 n, u64 a1, u64 a2, u64 a3, u64 a4) {
+    register u64 r10 __asm__("r10") = a4;
+
+    __asm__ volatile(
+        "syscall"
+        : "+a"(n)
+        : "D"(a1), "S"(a2), "d"(a3), "r"(r10)
+        : "rcx", "r11", "memory"
+    );
+    return n;
+}
+
+static inline
+u64 syscall5(u64 n, u64 a1, u64 a2, u64 a3, u64 a4, u64 a5) {
+    register u64 r10 __asm__("r10") = a4;
+    register u64 r8  __asm__("r8")  = a5;
+
+    __asm__ volatile(
+        "syscall"
+        : "+a"(n)
+        : "D"(a1), "S"(a2), "d"(a3), "r"(r10), "r"(r8)
+        : "rcx", "r11", "memory"
+    );
+    return n;
+}
+
+static inline
+u64 syscall6(u64 n, u64 a1, u64 a2, u64 a3, u64 a4, u64 a5, u64 a6) {
+    register u64 r10 __asm__("r10") = a4;
+    register u64 r8  __asm__("r8")  = a5;
+    register u64 r9  __asm__("r9")  = a6;
+
+    __asm__ volatile(
+        "syscall"
+        : "+a"(n)
+        : "D"(a1), "S"(a2), "d"(a3),
+          "r"(r10), "r"(r8), "r"(r9)
+        : "rcx", "r11", "memory"
+    );
+    return n;
+}
+
+#include "libio.h"
+
 int main() {
-    return 120;
+    const char message[] = "succesfully booted!\n -> no keyboard yet ...\n";
+    syscall3(2, (u64)stdout, (u64)message, (u64)sizeof(message));
+    return 0;
 }
 
 u32 __atomic_fetch32_impl(volatile u32*) {

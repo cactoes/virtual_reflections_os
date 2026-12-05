@@ -10,7 +10,8 @@
 
 #define SYSCALL_OK 0
 
-#define SYSCALL_TERMINATE_THREAD 1
+#define SYSCALL_TERMINATE_THREAD    1
+#define SYSCALL_WRITE               2
 
 #include "libtype.h"
 

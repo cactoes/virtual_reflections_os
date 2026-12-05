@@ -213,7 +213,7 @@ bool vfs_mount(const char* path, vfs_superblock_t* sb) {
 }
 
 void vfs_init() {
-    hashmap_init(&kernel_file_handles, 4, sizeof(void*));
+    hashmap_init(&kernel_file_handles, 4, sizeof(vfs_file_t*));
 }
 
 static
@@ -233,11 +233,16 @@ static
 hashmap_t* get_map_for_current_process() {
     cpu_t* cpu = get_current_cpu();
     vthread_t* thread = cpu->current_thread;
-    if (!thread || thread->process)
+    if (!thread)
         return nullptr;
 
-    hashmap_t* map = thread->context_type == VTHREAD_CONTEXT_KERNEL ? &kernel_file_handles : &thread->process->file_handles;
-    return map;
+    if (thread->context_type == VTHREAD_CONTEXT_KERNEL)
+        return &kernel_file_handles;
+
+    if (!thread->process)
+        return nullptr;
+
+    return &thread->process->file_handles;
 }
 
 static
@@ -273,6 +278,7 @@ bool vfs_open(const char* path, u32 flags, vfs_fd_t* out) {
     file->dentry = dentry;
     file->flags = flags;
     file->offset = 0;
+    file->refs = 1;
 
     if (!hashmap_insert(map, next_fd, &file))
         return false;
@@ -302,9 +308,12 @@ bool vfs_open_ex(const char* path, u32 flags, vfs_fd_t fd) {
     file->dentry = dentry;
     file->flags = flags;
     file->offset = 0;
+    file->refs = 1;
 
-    if (!hashmap_insert(map, fd, &file))
+    if (!hashmap_insert(map, fd, &file)) {
+        kfree(file);
         return false;
+    }
 
     return true;
 }
@@ -464,8 +473,12 @@ void vfs_close_ex(hashmap_t* map, vfs_fd_t file) {
     if (!pfile)
         return;
 
+    pfile->refs -= 1;
+
     (void)hashmap_remove(map, file);
-    kfree(pfile);
+
+    if (pfile->refs == 0)
+        kfree(pfile);
 }
 
 void vfs_close(vfs_fd_t file) {
@@ -561,5 +574,51 @@ bool vfs_switch_root(const char* new_root_path, vfs_superblock_t* mounts_fs) {
     global_root = new_root;
     root_switched = true;
     free_root_moves(moves);
+    return true;
+}
+
+bool vfs_copy_file_handles(process_t* source, process_t* target) {
+    if (!target || target->file_handles.size != 0)
+        return false;
+
+    hashmap_t* source_map = source ? &source->file_handles : &kernel_file_handles;
+    hashmap_t copied_map;
+    if (!hashmap_init(&copied_map, source_map->capacity, sizeof(vfs_file_t*)))
+        return false;
+
+    bool copied = true;
+
+    for (u64 i = 0; i < source_map->capacity; i++) {
+        hashmap_entry_t* entry = &source_map->entries[i];
+        if (entry->state != HASHMAP_SLOT_OCCUPIED)
+            continue;
+
+        vfs_file_t* file;
+        memcpy(&file, entry->value, sizeof(file));
+
+        if (!hashmap_insert(&copied_map, entry->key, &file)) {
+            copied = false;
+            break;
+        }
+
+        file->refs += 1;
+    }
+
+    if (!copied) {
+        for (u64 i = 0; i < copied_map.capacity; i++) {
+            hashmap_entry_t* entry = &copied_map.entries[i];
+            if (entry->state != HASHMAP_SLOT_OCCUPIED)
+                continue;
+
+            vfs_close_ex(&copied_map, entry->key);
+        }
+
+        hashmap_free(&copied_map);
+        return false;
+    }
+
+    hashmap_free(&target->file_handles);
+    target->file_handles = copied_map;
+
     return true;
 }
