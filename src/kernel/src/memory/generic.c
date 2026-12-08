@@ -3,9 +3,6 @@
 #include "libmem.h"
 #include "libdef.h"
 
-// TODO @since 24/11/2026 -- 00:30
-// spinlocks for heaps
-
 static virtual_heap_t virtual_kernel_heap;
 static virtual_heap_t virtual_kernel_mmio_heap;
 static virtual_dma_t kernel_dma;
@@ -763,18 +760,24 @@ void* virtual_mmio_map_ex(virtual_heap_t* mmio, void* paddr, u64 size, u64 flags
     if (total < size || map_size < total)
         return nullptr;
 
+    spinlock_lock(&mmio->lock);
+
     mmio_ensure_slots(mmio);
 
     const u64 align = mmio_alignment_for(map_size);
     virtual_heap_block_t* block = mmio_carve(mmio, map_size, align, pbase & (align - 1));
-    if (!block)
+    if (!block) {
+        spinlock_unlock(&mmio->lock);
         return nullptr;
+    }
 
     if (!mmio_map_pages((u64)block->start, pbase, map_size, flags)) {
+        spinlock_unlock(&mmio->lock);
         virtual_free(mmio, block->start);
         return nullptr;
     }
 
+    spinlock_unlock(&mmio->lock);
     return (void*)((u64)block->start + offset);
 }
 
@@ -788,11 +791,16 @@ bool virtual_mmio_unmap(virtual_heap_t* mmio, void* ptr) {
 
     void* base = (void*)align_down((u64)ptr, VMEM_PAGE_SIZE_SMALL);
 
+    spinlock_lock(&mmio->lock);
+
     virtual_heap_block_t* block = virtual_find_block(mmio, base);
-    if (!block || HAS_ANY(block->flags, VIRTUAL_HEAP_BLOCK_METADATA | VIRTUAL_HEAP_BLOCK_FREE))
+    if (!block || HAS_ANY(block->flags, VIRTUAL_HEAP_BLOCK_METADATA | VIRTUAL_HEAP_BLOCK_FREE)) {
+        spinlock_unlock(&mmio->lock);
         return false;
+    }
 
     mmio_unmap_pages((u64)block->start, block->size, block->size);
+    spinlock_unlock(&mmio->lock);
     return virtual_free(mmio, base);
 }
 

@@ -8,9 +8,6 @@
 #ifndef GENERIC_H
 #define GENERIC_H
 
-// TODO @since 30/11/2026 -- 02:42
-// DMA
-
 #define KERNEL_HEAP_BASE        0xfffff81000000000ull
 #define KERNEL_HEAP_END         0xfffff83000000000ull
 #define KERNEL_MMIO_BASE        0xfffff84000000000ull
