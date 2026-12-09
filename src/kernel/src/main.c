@@ -19,6 +19,8 @@
 #include "libatomic.h"
 #include "filesystem/storage.h"
 
+#include "driver/e1000.h"
+
 typedef struct __splash_image {
     u64 width, height;
     u8* data;
@@ -164,6 +166,20 @@ bool load_ramfs(kboot_info_t* kboot_info) {
     return vfs_mount_root(initramfs_sb);
 }
 
+void bind_network_devices(dynamic_array_t* pci_devices) {
+    for (u64 i = 0; i < pci_devices->size; i++) {
+        const pci_device_t* device = dynamic_array_get(pci_devices, i);
+        if (!device)
+            continue;
+
+        if (is_e1000_device(device)) {
+            e1000_device_ctx_t* device_ctx = (e1000_device_ctx_t*)kalloc(sizeof(e1000_device_ctx_t));
+            bool r = e1000_init(device, device_ctx);
+            fprintf(stdout, "[e1000]: e1000 init result: %s\n", r ? "ok" : "error");
+        }
+    }
+}
+
 __noreturn
 static
 void idle_thread_entry() {
@@ -278,6 +294,8 @@ void virtual_kernel_entry(kboot_info_t kboot_info) {
 
     if (!kterm_bind_device("/dev"))
         kterm_printf("[\x1b[90msystem\x1b[0m]: failed to bind ktty\n");
+
+    bind_network_devices(&pci_devices);
 
     // initial setup is done so we can kickoff the other cores if we have them
     cpu_enable_all_cores();
