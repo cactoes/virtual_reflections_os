@@ -176,4 +176,11 @@ void amd64_halt() {
     __asm__ volatile ("hlt" ::: "memory");
 }
 
+static
+bool amd64_irqs_enabled() {
+    u64 flags;
+    __asm__ volatile("pushfq; popq %0" : "=r"(flags) : : "memory");
+    return (flags & AMD64_RFLAGS_IF) != 0;
+}
+
 #endif // AMD64_CPU_H

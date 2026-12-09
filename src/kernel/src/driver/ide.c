@@ -375,8 +375,8 @@ bool configure_channel(const pci_device_t* pci, u32 index, ide_channel_t* channe
         channel->io_base = index ? IDE_SECONDARY_IO : IDE_PRIMARY_IO;
         channel->control_port = index ? IDE_SECONDARY_CONTROL : IDE_PRIMARY_CONTROL;
     } else {
-        const u32 io = pci_read_bar(pci, index * 2u);
-        const u32 control = pci_read_bar(pci, index * 2u + 1u);
+        const u32 io = pci_read_bar(pci, index * 2u, false);
+        const u32 control = pci_read_bar(pci, index * 2u + 1u, false);
         const u32 io_base = io & ~3u;
         const u32 control_base = control & ~3u;
         if (io == 0xffffffffu || control == 0xffffffffu || !(io & 1u) ||
