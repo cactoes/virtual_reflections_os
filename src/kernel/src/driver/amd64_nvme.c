@@ -1,80 +1,9 @@
 #include "driver/nvme.h"
 #include "libmem.h"
 #include "processor/amd64_pit.h"
+#include "processor/amd64_cpu.h"
 #include "processor/cpu_direct.h"
 #include "timer.h"
-
-static
-bool pci_modify_command(const pci_device_t* pci, u16 clear, u16 set) {
-    const u32 current = pci_config_read(pci, PCI_COMMAND);
-    if (current == 0xffffffffu)
-        return false;
-
-    const u16 command = (u16)((((u16)current) & (u16)~clear) | set);
-    pci_config_write(pci, PCI_COMMAND, (u32)command);
-    const u32 actual = pci_config_read(pci, PCI_COMMAND);
-    return actual != 0xffffffffu && (u16)actual == command;
-}
-
-static
-void pci_disable_bus_mastering(const pci_device_t* pci) {
-    (void)pci_modify_command(pci, PCI_CMD_BUS_MASTERING, 0u);
-}
-
-static
-bool pci_read_identity(const pci_device_t* pci, u32* identity, u32* class_info) {
-    *identity = pci_config_read(pci, 0u);
-    *class_info = pci_config_read(pci, 8u);
-    return (*identity & 0xffffu) != 0xffffu;
-}
-
-static
-bool pci_probe_mem_bar(const pci_device_t* pci, u8 bar, u64* address, u64* size) {
-    if (bar > 5u)
-        return false;
-
-    const u32 low = pci_read_bar(pci, bar);
-    if (low == 0xffffffffu || (low & 1u))
-        return false;
-
-    const u32 type = (low >> 1) & 3u;
-    if (type != 0u && type != 2u)
-        return false;
-
-    const bool is64 = type == 2u;
-    if (is64 && bar > 4u)
-        return false;
-
-    const u32 high = is64 ? pci_read_bar(pci, bar + 1u) : 0u;
-    *address = ((u64)high << 32) | (u64)(low & 0xfffffff0u);
-    if (*address == 0 || (*address & 0xfffull))
-        return false;
-
-    if (!pci_modify_command(pci, PCI_CMD_IO_ENABLE | PCI_CMD_MMIO | PCI_CMD_BUS_MASTERING, 0u))
-        return false;
-
-    pci_config_write(pci, PCI_GET_BAR_OFFSET(bar), 0xffffffffu);
-    if (is64)
-        pci_config_write(pci, PCI_GET_BAR_OFFSET(bar + 1u), 0xffffffffu);
-
-    const u32 mask_low = pci_read_bar(pci, bar) & 0xfffffff0u;
-    const u32 mask_high = is64 ? pci_read_bar(pci, bar + 1u) : 0u;
-
-    if (is64)
-        pci_config_write(pci, PCI_GET_BAR_OFFSET(bar + 1u), high);
-    pci_config_write(pci, PCI_GET_BAR_OFFSET(bar), low);
-
-    if (pci_read_bar(pci, bar) != low ||
-        (is64 && pci_read_bar(pci, bar + 1u) != high))
-        return false;
-
-    const u64 mask = ((u64)mask_high << 32) | mask_low;
-    if (!mask)
-        return false;
-
-    *size = is64 ? (~mask + 1ull) : ((u64)(~mask_low) + 1ull);
-    return *size >= 0x2000ull && !(*size & (*size - 1ull)) && !(*address & (*size - 1ull)) && *size - 1ull <= DMA_LIMIT_ANY - *address;
-}
 
 static
 bool pci_disable_message_interrupts(const pci_device_t* pci) {
@@ -132,18 +61,6 @@ bool nvme_pci_prepare(const pci_device_t* pci, u64* bar_address, u64* bar_size) 
 }
 
 static
-bool nvme_irqs_enabled() {
-    u64 flags;
-    __asm__ volatile("pushfq; popq %0" : "=r"(flags) : : "memory");
-    return (flags & (1ull << 9)) != 0;
-}
-
-static
-void nvme_barrier() {
-    __asm__ volatile("mfence" : : : "memory");
-}
-
-static
 bool nvme_mark_failed(nvme_driver_ctx_t* ctx) {
     ctx->ready = false;
     ctx->failed = true;
@@ -171,7 +88,7 @@ int nvme_csts_poll(u32 status, bool want_ready) {
 }
 
 bool nvme_wait_ready_lapic(nvme_driver_ctx_t* ctx, bool ready) {
-    if (!ctx || !ctx->regs || !ctx->ready_timeout_ms || !nvme_irqs_enabled())
+    if (!ctx || !ctx->regs || !ctx->ready_timeout_ms || !amd64_irqs_enabled())
         return false;
 
     cpu_t* cpu = get_current_cpu();
@@ -182,7 +99,7 @@ bool nvme_wait_ready_lapic(nvme_driver_ctx_t* ctx, bool ready) {
     const u64 start = get_local_timer_ticks();
     for (;;) {
         cpu = get_current_cpu();
-        if (!cpu || cpu->id != cpu_id || !nvme_irqs_enabled())
+        if (!cpu || cpu->id != cpu_id || !amd64_irqs_enabled())
             return false;
 
         const int state = nvme_csts_poll(ctx->regs->csts, ready);
@@ -192,7 +109,7 @@ bool nvme_wait_ready_lapic(nvme_driver_ctx_t* ctx, bool ready) {
         if (get_local_timer_ticks() - start >= ctx->ready_timeout_ms)
             return false;
 
-        __asm__ volatile("pause" : : : "memory");
+        amd64_pause();
     }
 }
 
@@ -230,7 +147,7 @@ void nvme_queue_setup(nvme_driver_ctx_t* ctx, nvme_queue_t* queue, u32 qid, u32 
 }
 
 bool nvme_submit_sync(nvme_driver_ctx_t* ctx, nvme_queue_t* queue, const nvme_command_t* command, nvme_completion_t* completion, u32 timeout_ms) {
-    if (!command || !queue || !completion || !timeout_ms || !nvme_irqs_enabled() || !nvme_controller_ready(ctx))
+    if (!command || !queue || !completion || !timeout_ms || !amd64_irqs_enabled() || !nvme_controller_ready(ctx))
         return false;
 
     if ((queue != &ctx->admin_q && queue != &ctx->io_q) ||
@@ -259,13 +176,13 @@ bool nvme_submit_sync(nvme_driver_ctx_t* ctx, nvme_queue_t* queue, const nvme_co
     queue->sq[queue->sq_tail] = submitted;
     const u32 tail = (u32)queue->sq_tail + 1u;
     queue->sq_tail = (u16)(tail == queue->depth ? 0u : tail);
-    nvme_barrier();
+    amd64_membarier();
     *queue->sq_doorbell = queue->sq_tail;
     (void)ctx->regs->csts;
 
     for (;;) {
         cpu = get_current_cpu();
-        if (!cpu || cpu->id != cpu_id || !nvme_irqs_enabled())
+        if (!cpu || cpu->id != cpu_id || !amd64_irqs_enabled())
             return nvme_mark_failed(ctx);
 
         if (!nvme_controller_ready(ctx))
@@ -274,7 +191,7 @@ bool nvme_submit_sync(nvme_driver_ctx_t* ctx, nvme_queue_t* queue, const nvme_co
         volatile nvme_completion_t* entry = &queue->cq[queue->cq_head];
         const u16 status = entry->status;
         if (NVME_CQE_PHASE(status) == queue->cq_phase) {
-            nvme_barrier();
+            amd64_membarier();
             nvme_completion_t result;
             result.dw0 = entry->dw0;
             result.dw1 = entry->dw1;
@@ -294,7 +211,7 @@ bool nvme_submit_sync(nvme_driver_ctx_t* ctx, nvme_queue_t* queue, const nvme_co
             } else {
                 queue->cq_head = (u16)head;
             }
-            nvme_barrier();
+            amd64_membarier();
             *queue->cq_doorbell = queue->cq_head;
             (void)ctx->regs->csts;
             return NVME_CQE_CODE(status) == 0u;
@@ -303,7 +220,7 @@ bool nvme_submit_sync(nvme_driver_ctx_t* ctx, nvme_queue_t* queue, const nvme_co
         if (get_local_timer_ticks() - start >= timeout_ms)
             return nvme_mark_failed(ctx);
 
-        __asm__ volatile("pause" : : : "memory");
+        amd64_pause();
     }
 }
 
@@ -416,7 +333,7 @@ bool nvme_io_create_queue(nvme_driver_ctx_t* ctx) {
 }
 
 bool nvme_io_init(nvme_driver_ctx_t* ctx) {
-    if (!nvme_irqs_enabled() || !nvme_controller_ready(ctx) || ctx->controller_page_size != NVME_PAGE_BYTES)
+    if (!amd64_irqs_enabled() || !nvme_controller_ready(ctx) || ctx->controller_page_size != NVME_PAGE_BYTES)
         return false;
 
     if (ctx->io_q.depth)
@@ -463,7 +380,7 @@ bool nvme_ns_parse(nvme_driver_ctx_t* ctx, u32 nsid, u32* block_size, u64* block
 
 bool nvme_namespace_init(nvme_driver_ctx_t* ctx, u32 nsid, nvme_device_t* device) {
     if (!device || device->block.vtable || nsid == 0xffffffffu ||
-        !nvme_irqs_enabled() || !nvme_controller_ready(ctx) ||
+        !amd64_irqs_enabled() || !nvme_controller_ready(ctx) ||
         !ctx->io_q.depth || !ctx->max_transfer_bytes)
         return false;
 
@@ -525,7 +442,7 @@ bool nvme_read_blocks(block_device_t* block, u64 lba, u32 count, void* buffer) {
     nvme_device_t* device = (nvme_device_t*)block->private_data;
     nvme_driver_ctx_t* ctx = device->nvme_driver_ctx;
     if (block != &device->block || !device->nsid ||
-        !nvme_irqs_enabled() || !nvme_controller_ready(ctx) ||
+        !amd64_irqs_enabled() || !nvme_controller_ready(ctx) ||
         !ctx->io_q.depth || !ctx->io_buffer._id)
         return false;
 
@@ -618,7 +535,7 @@ bool nvme_init_abort(nvme_driver_ctx_t* ctx, bool queues_visible) {
     ctx->ready = false;
     ctx->failed = true;
 
-    pci_disable_bus_mastering(&ctx->pci);
+    pci_modify_command(&ctx->pci, PCI_CMD_BUS_MASTERING, 0u);
 
     if (queues_visible && (!ctx->regs || !nvme_disable_controller(ctx)))
         return false;
@@ -649,7 +566,7 @@ bool nvme_init_abort(nvme_driver_ctx_t* ctx, bool queues_visible) {
 }
 
 bool nvme_device_init(const pci_device_t* pci, nvme_driver_ctx_t* ctx) {
-    if (!pci || !ctx || !nvme_irqs_enabled())
+    if (!is_nvme_device(pci) || !amd64_irqs_enabled())
         return false;
 
     if (ctx->ready || ctx->failed || ctx->mmio_base || ctx->regs ||
@@ -658,16 +575,8 @@ bool nvme_device_init(const pci_device_t* pci, nvme_driver_ctx_t* ctx) {
         ctx->io_buffer._id || ctx->prp_list._id)
         return false;
 
-    u32 identity, class_info;
-    if (!pci_read_identity(pci, &identity, &class_info) ||
-        (class_info >> 8) != NVME_PCI_CLASS_CODE)
-        return false;
-
-    const pci_device_t saved_pci = *pci;
     memzero(ctx, sizeof(*ctx));
-    ctx->pci = saved_pci;
-    ctx->pci.vendor_device_id.raw = identity;
-    ctx->pci.class_info.raw = class_info;
+    ctx->pci = *pci;
 
     u64 bar_address = 0, bar_size = 0;
     if (!nvme_pci_prepare(&ctx->pci, &bar_address, &bar_size))
@@ -725,7 +634,7 @@ bool nvme_device_init(const pci_device_t* pci, nvme_driver_ctx_t* ctx) {
     ctx->regs->aqa = ((depth - 1u) << 16) | (depth - 1u);
     ctx->regs->asq = ctx->admin_q.sq_dma.dma_address;
     ctx->regs->acq = ctx->admin_q.cq_dma.dma_address;
-    nvme_barrier();
+    amd64_membarier();
     (void)ctx->regs->cc;
 
     if (!pci_modify_command(&ctx->pci, 0u, PCI_CMD_BUS_MASTERING))
