@@ -79,18 +79,23 @@ void pci_config_write(const pci_device_t* device, u32 offset, u32 value) {
 #endif
 }
 
-u32 pci_read_bar(const pci_device_t* device, u32 bar) {
-    if (bar > 5)
+u64 pci_read_bar(const pci_device_t* device, u32 bar, bool is64) {
+    if (bar > (is64 ? 4u : 5u))
         return 0;
 
-    return pci_config_read(device, PCI_GET_BAR_OFFSET(bar));
+    u64 value = pci_config_read(device, PCI_GET_BAR_OFFSET(bar));
+    if (is64)
+        value |= (u64)pci_config_read(device, PCI_GET_BAR_OFFSET(bar + 1u)) << 32;
+    return value;
 }
 
-bool pci_write_bar(const pci_device_t* device, u32 bar, u32 value) {
-    if (bar > 5)
+bool pci_write_bar(const pci_device_t* device, u32 bar, u64 value, bool is64) {
+    if (bar > (is64 ? 4u : 5u))
         return false;
 
-    pci_config_write(device, PCI_GET_BAR_OFFSET(bar), value);
+    pci_config_write(device, PCI_GET_BAR_OFFSET(bar), (u32)value);
+    if (is64)
+        pci_config_write(device, PCI_GET_BAR_OFFSET(bar + 1u), (u32)(value >> 32));
     return true;
 }
 
@@ -118,4 +123,79 @@ dynamic_array_t pci_enumerate_devices() {
     }
 
     return devices;
+}
+
+bool pci_modify_command(const pci_device_t* pci, u16 clear, u16 set) {
+    const u32 current = pci_config_read(pci, PCI_COMMAND);
+    if (current == 0xffffffffu)
+        return false;
+
+    const u16 command = (u16)((((u16)current) & (u16)~clear) | set);
+    pci_config_write(pci, PCI_COMMAND, (u32)command);
+    const u32 actual = pci_config_read(pci, PCI_COMMAND);
+    return actual != 0xffffffffu && (u16)actual == command;
+}
+
+bool pci_probe_mem_bar(const pci_device_t* pci, u8 bar, u64* address, u64* size) {
+    if (bar > 5u)
+        return false;
+
+    const u32 low = pci_read_bar(pci, bar, false);
+    if (low == 0xffffffffu || (low & 1u))
+        return false;
+
+    const u32 type = (low >> 1) & 3u;
+    if (type != 0u && type != 2u)
+        return false;
+
+    const bool is64 = type == 2u;
+    if (is64 && bar > 4u)
+        return false;
+
+    const u64 original = pci_read_bar(pci, bar, is64);
+    const u64 base = original & ~0xfull;
+    if (!base)
+        return false;
+
+    const u16 saved_cmd = pci_config_read(pci, PCI_COMMAND);
+    if (!pci_modify_command(pci, (PCI_CMD_IO_ENABLE | PCI_CMD_MMIO | PCI_CMD_BUS_MASTERING), 0u))
+        return false;
+
+    pci_write_bar(pci, bar, ~0ull, is64);
+    u64 mask = pci_read_bar(pci, bar, is64) & ~0xfull;
+    pci_write_bar(pci, bar, original, is64);
+    const bool restored = pci_read_bar(pci, bar, is64) == original;
+
+    pci_modify_command(pci, 0u, saved_cmd & (PCI_CMD_IO_ENABLE | PCI_CMD_MMIO | PCI_CMD_BUS_MASTERING));
+
+    if (!restored || !mask)
+        return false;
+
+    if (!is64)
+        mask |= 0xffffffff00000000ull;
+
+    const u64 bar_size = ~mask + 1ull;
+
+    if (bar_size < 0x2000ull ||
+        (bar_size & (bar_size - 1ull)) ||
+        (base & (bar_size - 1ull)))
+        return false;
+
+    *address = base;
+    *size = bar_size;
+    return true;
+}
+
+u8 pci_find_capability(const pci_device_t* d, u8 cap_id) {
+    if (!(((u32)pci_config_read(d, 0x04) >> 16) & 0x10u))
+        return 0;
+
+    u8 ptr = (u8)pci_config_read(d, 0x34) & 0xfcu;
+    for (int i = 0; ptr && i < 48; i++) {
+        const u32 hdr = pci_config_read(d, ptr);
+        if ((u8)hdr == cap_id)
+            return ptr;
+        ptr = (u8)(hdr >> 8) & 0xfcu;
+    }
+    return 0;
 }

@@ -22,28 +22,28 @@
 
 #define PCI_UNKNOWN -1
 
-#define PCI_COMMAND             0x4
-#define PCI_CMD_MMIO            (1 << 1)
-#define PCI_CMD_BUS_MASTERING   (1 << 2)
-#define PCI_CMD_IO_ENABLE        (1u << 0)
-#define PCI_CMD_INTX_DISABLE     (1u << 10)
+#define PCI_COMMAND                 0x4
+#define PCI_CMD_MMIO                (1 << 1)
+#define PCI_CMD_BUS_MASTERING       (1 << 2)
+#define PCI_CMD_IO_ENABLE           (1u << 0)
+#define PCI_CMD_INTX_DISABLE        (1u << 10)
 
-#define PCI_BAR_IO_REGION    (1 << 0)
+#define PCI_BAR_IO_REGION           (1 << 0)
 
 #define PCI_CFG_VENDOR_DEVICE_ID    0
 #define PCI_CFG_CLASS_INFO          8
 
-#define PCI_STATUS_CAP_LIST      (1u << 20)
+#define PCI_STATUS_CAP_LIST         (1u << 20)
 
 #define PCI_CAP_PTR                 0x34u
 #define PCI_CAP_ID_MSI              0x05u
 #define PCI_CAP_ID_MSIX             0x11u
 
-#define PCI_MSI_ENABLE           (1u << 16)
-#define PCI_MSIX_ENABLE          (1u << 31)
-#define PCI_MSIX_FUNCTION_MASK   (1u << 30)
+#define PCI_MSI_ENABLE              (1u << 16)
+#define PCI_MSIX_ENABLE             (1u << 31)
+#define PCI_MSIX_FUNCTION_MASK      (1u << 30)
 
-#define PCI_CONFIG_INVALID       ((u32)-1)
+#define PCI_CONFIG_INVALID          ((u32)-1)
 
 #include "libtype.h"
 #include "libarray.h"
@@ -80,17 +80,13 @@ const char* pci_get_class_description(const pci_device_t* device);
 u32 pci_config_read(const pci_device_t* device, u32 offset);
 void pci_config_write(const pci_device_t* device, u32 offset, u32 value);
 
-u32 pci_read_bar(const pci_device_t* device, u32 bar);
-bool pci_write_bar(const pci_device_t* device, u32 bar, u32 value);
+u64 pci_read_bar(const pci_device_t* device, u32 bar, bool is64);
+bool pci_write_bar(const pci_device_t* device, u32 bar, u64 value, bool is64);
 
 dynamic_array_t pci_enumerate_devices();
 
-// bool pci_enumerate_devices(pcie_device_manager_t* device_manager);
-// pci_device_t* pci_find_device(pcie_device_manager_t* device_manager, const pci_vendor_device_id_t* p_vendor_device_id_target);
-// pci_device_t* pci_find_device(pcie_device_manager_t* device_manager, const pci_class_info_t* p_class_info_target);
-
-// void pci_loop_devices(pcie_device_manager_t* device_manager, void(*callback)(const pci_device_t*));
-
-// bool pci_cmd_enable(const pci_device_t* pcie_device, u32 flags);
+bool pci_modify_command(const pci_device_t* pci, u16 clear, u16 set);
+bool pci_probe_mem_bar(const pci_device_t* pci, u8 bar, u64* address, u64* size);
+u8 pci_find_capability(const pci_device_t* pci, u8 cap_id);
 
 #endif // PCIE_H
