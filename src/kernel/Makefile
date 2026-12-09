@@ -57,7 +57,9 @@ CPPFLAGS            := -I$(INC_DIR) \
 CFLAGS              := -std=gnu11 -g -m64 -mcmodel=large \
                        -ffreestanding -nostdlib \
                        -mgeneral-regs-only -mno-red-zone \
-                       -Wunused-result -Werror
+                       -Wunused-result -Werror \
+                       -Wconversion -Wno-conversion \
+                       -Wundef
 
 ASFLAGS             := -f elf64 -DKERNEL_VIRTUAL_BASE=$(KERNEL_VIRTUAL_BASE)
 LDFLAGS             := -z max-page-size=0x1000 -n -T $(LINKER_SCRIPT) \
