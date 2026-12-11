@@ -8,11 +8,12 @@
 #ifndef PCIE_H
 #define PCIE_H
 
-#define PCI_CONFIG_STATUS       0x06
-#define PCI_CONFIG_ADDRESS      0xcf8
-#define PCI_CONFIG_DATA         0xcfc
-#define PCI_CONFIG_CAP_BASE     0x34
-#define PCI_CONFIG_IRQ_LINE     0x3c
+#define PCI_CONFIG_STATUS           0x06
+#define PCI_CONFIG_ADDRESS          0xcf8
+#define PCI_CONFIG_DATA             0xcfc
+#define PCI_CONFIG_CAP_BASE         0x34
+#define PCI_CONFIG_IRQ_LINE         0x3c
+#define PCI_CONFIG_INTERRUPT_PIN    0x3du
 
 #define PCI_CREATE_CONFIG_ADDRESS(bus, dev, func, off) ((1 << 31) | ((bus) << 16) | ((dev) << 11) | ((func) << 8) | ((off) & 0xfc))
 

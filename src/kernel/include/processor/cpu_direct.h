@@ -22,7 +22,12 @@
 #include "libdef.h"
 #include "kbootinfo.h"
 
-typedef void(*cpu_interrupt_handler_t)();
+typedef void(*cpu_interrupt_handler_t)(void* ctx);
+
+typedef struct __interrupt_handler {
+    cpu_interrupt_handler_t handler;
+    void* context;
+} interrupt_handler_t;
 
 typedef struct __cpu cpu_t;
 
@@ -45,9 +50,9 @@ struct __cpu {
 u64 cpu_get_processor_extensions();
 void cpu_enable_processor_extensions(u64 extensions);
 void boot_cpu_init(kboot_info_t* kboot_info);
-bool cpu_bind_interrupt(u32 line, u32 flags, cpu_interrupt_handler_t handler);
+bool cpu_bind_interrupt(u32 line, u32 flags, interrupt_handler_t handler, bool override);
 bool cpu_unbind_interrupt(u32 line);
-cpu_interrupt_handler_t cpu_get_interrupt_handler(u32 line);
+const interrupt_handler_t* cpu_get_interrupt_handler(u32 line);
 cpu_t* get_current_cpu();
 void cpu_enable_all_cores();
 void cpu_kill_all_cores_except(u64 core);

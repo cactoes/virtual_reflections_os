@@ -20,7 +20,7 @@
 #error "undefined cpu architecture";
 #endif
 
-static cpu_interrupt_handler_t handlers[256];
+static interrupt_handler_t handlers[256];
 cpu_t cpus[MAX_CPUS];
 u64 cpu_count;
 
@@ -74,9 +74,12 @@ void boot_cpu_init(kboot_info_t* kboot_info) {
 #endif
 }
 
-bool cpu_bind_interrupt(u32 line, u32 flags, cpu_interrupt_handler_t handler) {
+bool cpu_bind_interrupt(u32 line, u32 flags, interrupt_handler_t handler, bool override) {
 #if CPU_ARCHITECTURE == CPU_ARCH_AMD64
     if (line >= AMD64_IRQ_LINE_LIMIT)
+        return false;
+
+    if (handlers[line].handler != nullptr && !override)
         return false;
 
     u32 hw_flags = 0;
@@ -99,7 +102,8 @@ bool cpu_unbind_interrupt(u32 line) {
     if (line >= AMD64_IRQ_LINE_LIMIT)
         return false;
 
-    handlers[line] = nullptr;
+    handlers[line].handler = nullptr;
+    handlers[line].context = nullptr;
 
     return amd64_ioapic_mask(line, true);
 #else
@@ -107,8 +111,11 @@ bool cpu_unbind_interrupt(u32 line) {
 #endif
 }
 
-cpu_interrupt_handler_t cpu_get_interrupt_handler(u32 line) {
-    return handlers[line];
+const interrupt_handler_t* cpu_get_interrupt_handler(u32 line) {
+    if (handlers[line].handler == nullptr)
+        return nullptr;
+
+    return &handlers[line];
 }
 
 cpu_t* get_current_cpu() {

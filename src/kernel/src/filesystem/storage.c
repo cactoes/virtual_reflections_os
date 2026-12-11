@@ -55,10 +55,10 @@ bool mount_nvme_device(const pci_device_t* device) {
     static u64 nvme_index = 0;
     const u64 index = nvme_index++;
 
-    nvme_storage_state_t* storage = kalloc(sizeof(*storage));
+    nvme_storage_state_t* storage = kalloc(sizeof(nvme_storage_state_t));
     if (!storage)
         return false;
-    memzero(storage, sizeof(*storage));
+    memzero(storage, sizeof(nvme_storage_state_t));
 
     (void)linked_list_init(&storage->namespace_states);
 
