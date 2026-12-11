@@ -270,14 +270,14 @@ void virtual_kernel_entry(kboot_info_t kboot_info) {
     dynamic_array_t pci_devices = pci_enumerate_devices();
     kterm_printf("[\x1b[90msystem\x1b[0m]: pci devices -> %u\n", pci_devices.size);
 
+    (void)bind_network_devices(&pci_devices);
+
     mount_storage_devices(&pci_devices);
     if (!remount_root(&kboot_info)) {
         kterm_printf("[\x1b[90msystem\x1b[0m]: no valid root!\n");
         // maybe provide a backup shell? for fixing stuff?
         cpu_hang();
     }
-
-    (void)bind_network_devices(&pci_devices);
 
     if (!kterm_bind_device("/dev"))
         kterm_printf("[\x1b[90msystem\x1b[0m]: failed to bind ktty\n");
