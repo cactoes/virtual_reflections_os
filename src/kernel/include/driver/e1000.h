@@ -129,6 +129,8 @@ typedef struct __e1000_device {
     dma_buffer_t dma_buffer_tdesc_array;
     dma_buffer_t dma_buffer_tdesc_buffer_array;
     u64 tx_tail;
+
+    u64 intx_line, intx_index;
 } e1000_device_ctx_t;
 
 bool e1000_init(const pci_device_t* device, network_device_t* network_device);

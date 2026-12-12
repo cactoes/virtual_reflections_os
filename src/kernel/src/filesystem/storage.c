@@ -11,6 +11,7 @@
 
 static nvme_storage_state_t* nvme_storage_states;
 static ide_storage_state_t* ide_storage_states;
+static xhci_storage_state_t* xhci_storage_states;
 
 static
 bool ensure_storage_directory(const char* path) {
@@ -197,6 +198,87 @@ bool mount_ide_device(const pci_device_t* device) {
     return mounted_any;
 }
 
+static
+void link_xhci_disk_state(xhci_storage_state_t* storage, xhci_disk_state_t* disk) {
+    disk->next = storage->disk_states;
+    storage->disk_states = disk;
+}
+
+static
+bool mount_xhci_device(const pci_device_t* device) {
+    if (!device || !is_xhci_device(device) || !ensure_storage_directory("/mnt"))
+        return false;
+
+    static u64 xhci_index = 0;
+    const u64 index = xhci_index++;
+    xhci_storage_state_t* storage = kalloc(sizeof(*storage));
+    if (!storage)
+        return false;
+
+    memzero(storage, sizeof(xhci_storage_state_t));
+    if (!xhci_controller_init(device, &storage->xhci)) {
+        kterm_printf("[storage]: xhci%llu controller initialization failed\n", index);
+        kfree(storage);
+        return false;
+    }
+
+    storage->next = xhci_storage_states;
+    xhci_storage_states = storage;
+
+    bool mounted_any = false;
+    for (u32 port = 1u; port <= storage->xhci.max_ports; ++port) {
+        xhci_disk_state_t* disk_state = kalloc(sizeof(*disk_state));
+        if (!disk_state)
+            continue;
+
+        memzero(disk_state, sizeof(xhci_disk_state_t));
+        if (!xhci_disk_init(&storage->xhci, (u8)port, &disk_state->disk)) {
+            if (disk_state->disk.controller)
+                link_xhci_disk_state(storage, disk_state);
+            else
+                kfree(disk_state);
+
+            continue;
+        }
+
+        link_xhci_disk_state(storage, disk_state);
+
+        char name[40];
+        char path[64];
+        sprintf(name, sizeof(name), "xhci%llup%u", index, port);
+        sprintf(path, sizeof(path), "/mnt/%s", name);
+        kterm_printf("[storage]: USB disk %s %s detected as %s\n", disk_state->disk.vendor, disk_state->disk.product, name);
+
+        const storage_mount_result_t initial_result = mount_storage_volume(&disk_state->disk.block, path);
+        if (initial_result != STORAGE_NO_FILESYSTEM) {
+            if (initial_result == STORAGE_MOUNTED)
+                mounted_any = true;
+
+            continue;
+        }
+
+        if (!mbr_read(&disk_state->disk.block, &disk_state->mbr)) {
+            kterm_printf("[storage]: %s has no supported filesystem or primary MBR table\n", name);
+            continue;
+        }
+
+        for (u32 partition_slot = 0; partition_slot < MBR_PARTITION_COUNT; ++partition_slot) {
+            mbr_partition_t* partition = &disk_state->mbr.partitions[partition_slot];
+            if (!partition->block.vtable)
+                continue;
+
+            sprintf(path, sizeof(path), "/mnt/%sp%u", name, partition_slot + 1u);
+            const storage_mount_result_t result = mount_storage_volume(&partition->block, path);
+            if (result == STORAGE_MOUNTED)
+                mounted_any = true;
+            else if (result == STORAGE_NO_FILESYSTEM)
+                kterm_printf("[storage]: no supported filesystem at %s (type 0x%02x)\n", path, (u32)partition->type);
+        }
+    }
+
+    return mounted_any;
+}
+
 bool mount_storage_devices(const dynamic_array_t* pci_devices) {
     if (!pci_devices || !ensure_storage_directory("/mnt"))
         return false;
@@ -216,6 +298,10 @@ bool mount_storage_devices(const dynamic_array_t* pci_devices) {
             if (mount_ide_device(device))
                 mounted_any = true;
         }
+
+        if (is_xhci_device(device))
+            if (mount_xhci_device(device))
+                mounted_any = true;
     }
 
     return mounted_any;

@@ -61,9 +61,12 @@ interrupt_frame_t* amd64_interrupt_stub(interrupt_frame_t* frame) {
         }
     }
 
-    const interrupt_handler_t* handler = cpu_get_interrupt_handler(vector - AMD64_IRQ_VECTOR_BASE);
-    if (handler->handler)
-        handler->handler(handler->context);
+    const interrupt_handler_t* handlers = cpu_get_interrupt_handlers_on_line(vector - AMD64_IRQ_VECTOR_BASE);
+    if (handlers) {
+        for (u64 i = 0; i < 4; i++)
+            if (handlers[i].handler)
+                handlers[i].handler(handlers[i].context);
+    }
 
     amd64_lapic_eoi();
     return frame;

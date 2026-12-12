@@ -20,7 +20,7 @@
 #error "undefined cpu architecture";
 #endif
 
-static interrupt_handler_t handlers[256];
+static interrupt_handler_t handlers[MAX_INTERRUPT_LINES][4];
 cpu_t cpus[MAX_CPUS];
 u64 cpu_count;
 
@@ -74,48 +74,83 @@ void boot_cpu_init(kboot_info_t* kboot_info) {
 #endif
 }
 
-bool cpu_bind_interrupt(u32 line, u32 flags, interrupt_handler_t handler, bool override) {
+u64 cpu_bind_interrupt(u32 line, u32 flags, interrupt_handler_t handler) {
 #if CPU_ARCHITECTURE == CPU_ARCH_AMD64
-    if (line >= AMD64_IRQ_LINE_LIMIT)
-        return false;
+    if (line >= AMD64_IRQ_LINE_LIMIT || line > MAX_INTERRUPT_LINES)
+        return (u32)-1;
 
-    if (handlers[line].handler != nullptr && !override)
-        return false;
+    interrupt_handler_t* stored_handlers = handlers[line];
 
-    u32 hw_flags = 0;
-    if (flags & CPU_IRQ_TRIGGER_LEVEL)
-        hw_flags |= AMD64_IRQ_TRIGGER_LEVEL;
+    for (u64 i = 0; i < 4; i++) {
+        interrupt_handler_t stored_handler = stored_handlers[i];
+        if (stored_handler.handler != nullptr)
+            continue;
 
-    if (flags & CPU_IRQ_POLARITY_LOW)
-        hw_flags |= AMD64_IRQ_POLARITY_LOW;
+        stored_handler = handler;
 
-    handlers[line] = handler;
+        u32 hw_flags = 0;
+        if (flags & CPU_IRQ_TRIGGER_LEVEL)
+            hw_flags |= AMD64_IRQ_TRIGGER_LEVEL;
 
-    return amd64_ioapic_route(line, AMD64_IRQ_VECTOR_BASE + line, hw_flags);
+        if (flags & CPU_IRQ_POLARITY_LOW)
+            hw_flags |= AMD64_IRQ_POLARITY_LOW;
+
+        if (!amd64_ioapic_route(line, AMD64_IRQ_VECTOR_BASE + line, hw_flags))
+            return (u64)-1;
+
+        return i;
+    }
+
+    return (u64)-1;
+
 #else
     return false;
 #endif
 }
 
-bool cpu_unbind_interrupt(u32 line) {
+bool cpu_unbind_interrupt(u32 line, u64 index) {
 #if CPU_ARCHITECTURE == CPU_ARCH_AMD64
-    if (line >= AMD64_IRQ_LINE_LIMIT)
+    if (line >= AMD64_IRQ_LINE_LIMIT || line > MAX_INTERRUPT_LINES)
         return false;
 
-    handlers[line].handler = nullptr;
-    handlers[line].context = nullptr;
+    interrupt_handler_t* stored_handlers = handlers[line];
 
-    return amd64_ioapic_mask(line, true);
+    stored_handlers[index].handler = nullptr;
+    stored_handlers[index].context = nullptr;
+
+    bool unmask = true;
+    for (u64 i = 0; i < 4; i++) {
+        interrupt_handler_t stored_handler = stored_handlers[i];
+        if (stored_handler.handler != nullptr) {
+            unmask = false;
+            break;
+        }
+    }
+
+    if (unmask)
+        return amd64_ioapic_mask(line, true);
+
+    return true;
 #else
     return false;
 #endif
 }
 
-const interrupt_handler_t* cpu_get_interrupt_handler(u32 line) {
-    if (handlers[line].handler == nullptr)
+const interrupt_handler_t* cpu_get_interrupt_handler(u32 line, u64 index) {
+    if (line >= AMD64_IRQ_LINE_LIMIT || line > MAX_INTERRUPT_LINES)
         return nullptr;
 
-    return &handlers[line];
+    if (handlers[line][index].handler == nullptr)
+        return nullptr;
+
+    return &handlers[line][index];
+}
+
+const interrupt_handler_t* cpu_get_interrupt_handlers_on_line(u32 line) {
+    if (line >= AMD64_IRQ_LINE_LIMIT || line > MAX_INTERRUPT_LINES)
+        return nullptr;
+
+    return handlers[line];
 }
 
 cpu_t* get_current_cpu() {

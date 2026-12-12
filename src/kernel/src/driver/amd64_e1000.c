@@ -192,7 +192,15 @@ bool e1000_bind_interrupt(network_device_t* network_device, e1000_device_ctx_t* 
     interrupt_handler_t handler_ctx;
     handler_ctx.handler = e1000_interrupt_handler;
     handler_ctx.context = network_device;
-    return cpu_bind_interrupt(route.gsi, route.flags, handler_ctx, false);
+
+    u64 index = cpu_bind_interrupt(route.gsi, route.flags, handler_ctx);
+    if (index == (u64)-1)
+        return false;
+
+    ctx->intx_line = route.gsi;
+    ctx->intx_index = index;
+
+    return true;
 }
 
 bool e1000_init(const pci_device_t* device, network_device_t* network_device) {

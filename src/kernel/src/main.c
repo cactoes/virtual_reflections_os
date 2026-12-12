@@ -19,6 +19,7 @@
 #include "libatomic.h"
 #include "filesystem/storage.h"
 #include "network.h"
+#include "usb/xhci.h"
 
 typedef struct __splash_image {
     u64 width, height;

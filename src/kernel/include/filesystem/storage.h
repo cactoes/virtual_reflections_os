@@ -14,9 +14,11 @@
 #include "filesystem/mbr.h"
 #include "libarray.h"
 #include "kbootinfo.h"
+#include "usb/xhci.h"
 
 typedef struct __nvme_storage_state nvme_storage_state_t;
 typedef struct __ide_storage_state ide_storage_state_t;
+typedef struct __xhci_storage_state xhci_storage_state_t;
 
 typedef struct __nvme_namespace_state {
     nvme_device_t disk;
@@ -38,6 +40,18 @@ struct __ide_storage_state {
     ide_driver_ctx_t ide;
     linked_list_head_t disk_states; // ide_disk_state_t
     struct __ide_storage_state* next;
+};
+
+typedef struct __xhci_disk_state {
+    xhci_disk_t disk;
+    mbr_table_t mbr;
+    struct __xhci_disk_state* next;
+} xhci_disk_state_t;
+
+struct __xhci_storage_state {
+    xhci_driver_ctx_t xhci;
+    xhci_disk_state_t* disk_states;
+    xhci_storage_state_t* next;
 };
 
 typedef enum __storage_mount_result {
