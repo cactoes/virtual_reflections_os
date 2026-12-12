@@ -1,6 +1,6 @@
 //==========================================
 /// @file       xhci.h
-/// @brief      USB 3 mass-storage block-device interface
+/// @brief      USB 2/3 mass-storage, read only
 //==========================================
 
 #pragma once
@@ -68,6 +68,7 @@
 #define TRB_DISABLE_SLOT            10u
 #define TRB_ADDRESS_DEVICE          11u
 #define TRB_CONFIGURE_ENDPOINT      12u
+#define TRB_EVALUATE_CONTEXT        13u
 #define TRB_TRANSFER_EVENT          32u
 #define TRB_COMMAND_COMPLETION      33u
 #define TRB_PORT_CHANGE             34u
@@ -87,15 +88,20 @@
 #define PORT_PIC_MASK       (3u << 14)
 #define PORT_CHANGE_MASK    (0x7fu << 17)
 #define PORT_WAKE_MASK      (7u << 25)
+#define PORT_PR             (1u << 4)
+#define PORT_PRC            (1u << 21)
 
 #define PROTOCOL_CAP_ID         2u
 #define PROTOCOL_NAME           0x20425355u
 
 #define USB3_MAJOR              3u
+#define USB2_MAJOR              2u
 
 #define TIMEOUT_COMMAND_MS      1000u
 #define TIMEOUT_CONTROL_MS      5000u
 #define TIMEOUT_BULK_MS         5000u
+#define PORT_DEBOUNCE_MS        100u
+#define PORT_RECOVERY_MS        10u
 
 #define CONTROL_BUFFER_BYTES    4096u
 
@@ -105,6 +111,8 @@
 #define DEVICE_ALIGNMENT    64u
 
 #define EP0_MPS             512u
+#define EP0_FS_MPS          8u
+#define EP0_HS_MPS          64u
 
 #define BULK_MPS            1024u
 
@@ -124,6 +132,11 @@
 #define BOT_CSW_SIGNATURE   0x53425355u
 #define BOT_CBW_BYTES       31u
 #define BOT_CSW_BYTES       13u
+
+#define SPEED_FULL          1u
+#define SPEED_HIGH          3u
+
+#define BULK_HS_MPS         512u
 
 #include "libtype.h"
 #include "pcie.h"
@@ -172,6 +185,7 @@ struct __xhci_disk {
     u8 slot_id;
     u8 usb_address;
     u8 context_size;
+    u8 protocol_major;
     u8 speed_id;
     u8 configuration_value;
     u8 interface_number;

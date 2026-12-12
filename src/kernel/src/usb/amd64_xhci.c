@@ -372,6 +372,34 @@ void xhci_clear_port_changes(xhci_driver_ctx_t* controller, u32 port, u32 status
 }
 
 static
+bool xhci_reset_usb2_port(xhci_driver_ctx_t* controller, u32 port) {
+    u32 status;
+    const u64 start = get_local_timer_ticks();
+    for (;;) {
+        if (!xhci_port_status(controller, port, &status) || !(status & PORT_CCS))
+            return false;
+
+        if (get_local_timer_ticks() - start >= PORT_DEBOUNCE_MS)
+            break;
+
+        amd64_pause();
+    }
+
+    xhci_clear_port_changes(controller, port, status);
+
+    const u32 offset = OP_PORT_BASE + (port - 1u) * OP_PORT_STRIDE;
+    xhci_write32(controller->operational, offset, (status & (PORT_POWER | PORT_PIC_MASK | PORT_WAKE_MASK)) | PORT_PR);
+    if (!xhci_wait_bits(controller, offset, PORT_CCS | PORT_PED | PORT_PR | PORT_PRC, PORT_CCS | PORT_PED | PORT_PRC, TIMEOUT_COMMAND_MS))
+        return false;
+
+    const u64 recovery = get_local_timer_ticks();
+    while (get_local_timer_ticks() - recovery < PORT_RECOVERY_MS)
+        amd64_pause();
+
+    return true;
+}
+
+static
 bool xhci_port_ready(xhci_driver_ctx_t* controller, u32 port, u32* portsc, u8* speed) {
     if (!xhci_port_status(controller, port, portsc))
         return false;
@@ -527,6 +555,7 @@ void xhci_cleanup_disk(xhci_driver_ctx_t* controller, xhci_disk_t* disk) {
     xhci_free_disk_dma(disk);
 }
 
+
 static
 bool xhci_address_device(xhci_driver_ctx_t* controller, xhci_disk_t* disk, u32 port) {
     u32 portsc;
@@ -534,6 +563,10 @@ bool xhci_address_device(xhci_driver_ctx_t* controller, xhci_disk_t* disk, u32 p
     if (!xhci_port_ready(controller, port, &portsc, &speed))
         return false;
 
+    if (disk->protocol_major == USB2_MAJOR && speed != SPEED_FULL && speed != SPEED_HIGH)
+        return false;
+
+    const u32 packet = disk->protocol_major == USB3_MAJOR ? EP0_MPS : speed == SPEED_HIGH ? EP0_HS_MPS : EP0_FS_MPS;
     disk->speed_id = speed;
     disk->context_size = controller->context_size;
     disk->ep0_enqueue = 0u;
@@ -546,7 +579,7 @@ bool xhci_address_device(xhci_driver_ctx_t* controller, xhci_disk_t* disk, u32 p
     control[1] = (1u << 0) | (1u << 1);
     slot[0] = ((u32)speed << 20) | (1u << 27);
     slot[1] = port << 16;
-    ep0[1] = (3u << 1) | (4u << 3) | (EP0_MPS << 16);
+    ep0[1] = (3u << 1) | (4u << 3) | (packet << 16);
     ep0[2] = (u32)disk->ep0_ring.dma_address | 1u;
     ep0[3] = (u32)(disk->ep0_ring.dma_address >> 32);
     ep0[4] = 8u;
@@ -636,7 +669,7 @@ bool xhci_control_transfer(xhci_driver_ctx_t* controller, xhci_disk_t* disk, u8 
     xhci_trb_t stages[3] = {0};
     stages[0].parameter = (u64)request_type | ((u64)request << 8) | ((u64)value << 16) | ((u64)index << 32) | ((u64)length << 48);
     stages[0].status = 8u;
-    stages[0].control = (TRB_SETUP << TRB_TYPE_SHIFT) | TRB_IDT | TRB_CHAIN;
+    stages[0].control = (TRB_SETUP << TRB_TYPE_SHIFT) | TRB_IDT;
 
     if (has_data)
         stages[0].control |= 3u << 16;
@@ -645,7 +678,7 @@ bool xhci_control_transfer(xhci_driver_ctx_t* controller, xhci_disk_t* disk, u8 
         memzero(disk->ep0_data.cpu_address, CONTROL_BUFFER_BYTES);
         stages[1].parameter = disk->ep0_data.dma_address;
         stages[1].status = length;
-        stages[1].control = (TRB_DATA << TRB_TYPE_SHIFT) | TRB_CHAIN | TRB_ISP | TRB_IOC | (1u << 16);
+        stages[1].control = (TRB_DATA << TRB_TYPE_SHIFT) | TRB_ISP | TRB_IOC | (1u << 16);
     }
 
     stages[status_index].control = (TRB_STATUS << TRB_TYPE_SHIFT) | TRB_IOC;
@@ -713,6 +746,7 @@ bool xhci_control_transfer(xhci_driver_ctx_t* controller, xhci_disk_t* disk, u8 
                 const u64 pointer = event.parameter & ~(u64)0x0fu;
                 const u32 code = event.status >> 24;
                 const u32 residual = event.status & 0x00ffffffu;
+
                 if (event.control & TRB_ISP)
                     return false;
 
@@ -750,13 +784,59 @@ bool xhci_control_transfer(xhci_driver_ctx_t* controller, xhci_disk_t* disk, u8 
 }
 
 static
+bool xhci_evaluate_ep0_packet(xhci_driver_ctx_t* controller, xhci_disk_t* disk, u16 packet) {
+    amd64_membarier();
+
+    volatile u32* output = (volatile u32*)((u8*)disk->output_context.cpu_address + controller->context_size);
+    if ((output[1] >> 16) == packet)
+        return true;
+
+    memzero(disk->input_context.cpu_address, (u64)INPUT_CONTEXT_COUNT * controller->context_size);
+
+    u8* input = (u8*)disk->input_context.cpu_address;
+    u32* control = (u32*)input;
+    u32* ep0 = (u32*)(input + (u32)controller->context_size * 2u);
+    control[1] = 1u << 1;
+    for (u32 i = 0; i < controller->context_size / sizeof(u32); ++i)
+        ep0[i] = output[i];
+
+    ep0[0] &= ~7u;
+    ep0[1] = (ep0[1] & 0x0000ffffu) | ((u32)packet << 16);
+
+    amd64_membarier();
+
+    xhci_trb_t command = {0};
+    xhci_trb_t completion = {0};
+    command.parameter = disk->input_context.dma_address;
+    command.control = (TRB_EVALUATE_CONTEXT << TRB_TYPE_SHIFT) | ((u32)disk->slot_id << TRB_SLOT_SHIFT);
+    return xhci_command(controller, &command, &completion) && ((completion.control >> TRB_SLOT_SHIFT) & 0xffu) == disk->slot_id;
+}
+
+static
 bool xhci_get_device_descriptor(xhci_driver_ctx_t* controller, xhci_disk_t* disk, u8* config_count) {
     u32 actual = 0u;
+    u8 packet = 9u;
+    if (disk->protocol_major == USB2_MAJOR) {
+        packet = EP0_HS_MPS;
+        if (disk->speed_id == SPEED_FULL) {
+            if (!xhci_control_transfer(controller, disk, 0x80u, 0x06u, 0x0100u, 0u, 8u, &actual) || actual != 8u)
+                return false;
+
+            const u8* bytes = (const u8*)disk->ep0_data.cpu_address;
+            packet = bytes[7];
+            if (bytes[0] != 18u || bytes[1] != 1u || (packet != 8u && packet != 16u && packet != 32u && packet != 64u))
+                return false;
+
+            if (!xhci_evaluate_ep0_packet(controller, disk, packet))
+                return false;
+        }
+    }
+
     if (!xhci_control_transfer(controller, disk, 0x80u, 0x06u, 0x0100u, 0u, 18u, &actual) || actual != 18u)
         return false;
 
     const u8* bytes = (const u8*)disk->ep0_data.cpu_address;
-    if (bytes[0] != 18u || bytes[1] != 1u || bytes[7] != 9u || !bytes[17])
+    if (bytes[0] != 18u || bytes[1] != 1u || bytes[7] != packet || !bytes[17])
         return false;
 
     *config_count = bytes[17];
@@ -764,12 +844,23 @@ bool xhci_get_device_descriptor(xhci_driver_ctx_t* controller, xhci_disk_t* disk
 }
 
 static
-bool xhci_config_complete(const xhci_bot_config_t* config, u32 endpoints) {
-    return endpoints == 2u && config->in.address && config->out.address && config->in.companion && config->out.companion;
+bool xhci_bulk_packet_valid(u16 packet, u8 speed, bool usb3) {
+    if (usb3)
+        return packet == BULK_MPS;
+
+    if (speed == SPEED_HIGH)
+        return packet == BULK_HS_MPS;
+
+    return speed == SPEED_FULL && (packet == 8u || packet == 16u || packet == 32u || packet == 64u);
 }
 
 static
-bool xhci_parse_bot_config(const u8* bytes, u32 length, xhci_bot_config_t* out) {
+bool xhci_config_complete(const xhci_bot_config_t* config, u32 endpoints, bool usb3) {
+    return endpoints == 2u && config->in.address && config->out.address && (!usb3 || (config->in.companion && config->out.companion));
+}
+
+static
+bool xhci_parse_bot_config(const u8* bytes, u32 length, u8 speed, bool usb3, xhci_bot_config_t* out) {
     if (!bytes || !out || length < 9u || length > CONTROL_BUFFER_BYTES ||
         bytes[0] != 9u || bytes[1] != DESC_CONFIGURATION || xhci_le16(bytes + 2u) != length)
         return false;
@@ -792,7 +883,7 @@ bool xhci_parse_bot_config(const u8* bytes, u32 length, xhci_bot_config_t* out) 
             if (desc_length < 9u)
                 return false;
 
-            if (active && xhci_config_complete(&candidate, endpoints)) {
+            if (active && xhci_config_complete(&candidate, endpoints, usb3)) {
                 *out = candidate;
                 return true;
             }
@@ -809,25 +900,26 @@ bool xhci_parse_bot_config(const u8* bytes, u32 length, xhci_bot_config_t* out) 
         } else if (type == DESC_ENDPOINT && active) {
             if (desc_length < 7u || ++endpoints > 2u)
                 return false;
-    
+
             const u8 address = desc[2];
             const u8 number = address & 0x0fu;
             const u16 packet = xhci_le16(desc + 4u);
-            if (!number || (desc[3] & 3u) != ENDPOINT_BULK || (packet & 0x07ffu) != BULK_MPS)
+            if (!number || (desc[3] & 3u) != ENDPOINT_BULK || !xhci_bulk_packet_valid(packet & 0x07ffu, speed, usb3))
                 return false;
-    
+
             xhci_endpoint_desc_t* endpoint = (address & 0x80u) ? &candidate.in : &candidate.out;
             if (endpoint->address)
                 return false;
-    
+
             endpoint->address = address;
             endpoint->dci = (u8)(number * 2u + ((address & 0x80u) ? 1u : 0u));
             endpoint->max_packet_size = packet & 0x07ffu;
-            pending = (address & 0x80u) ? 1 : 0;
+            if (usb3)
+                pending = (address & 0x80u) ? 1 : 0;
         } else if (type == DESC_SS_COMPANION && active) {
-            if (desc_length < 6u || pending < 0 || desc[2] > 15u)
+            if (!usb3 || desc_length < 6u || pending < 0 || desc[2] > 15u)
                 return false;
-    
+
             xhci_endpoint_desc_t* endpoint = pending ? &candidate.in : &candidate.out;
             endpoint->max_burst = desc[2];
             endpoint->companion = true;
@@ -842,7 +934,7 @@ bool xhci_parse_bot_config(const u8* bytes, u32 length, xhci_bot_config_t* out) 
     if (pending >= 0)
         return false;
 
-    if (active && xhci_config_complete(&candidate, endpoints)) {
+    if (active && xhci_config_complete(&candidate, endpoints, usb3)) {
         *out = candidate;
         return true;
     }
@@ -867,7 +959,7 @@ bool xhci_find_bot_config(xhci_driver_ctx_t* controller, xhci_disk_t* disk, u8 c
         if (!xhci_control_transfer(controller, disk, 0x80u, 0x06u, (u16)(0x0200u | index), 0u, total, &actual) || actual != total || !memeq(disk->ep0_data.cpu_address, header, sizeof(header)))
             return false;
 
-        if (xhci_parse_bot_config(disk->ep0_data.cpu_address, total, out))
+        if (xhci_parse_bot_config(disk->ep0_data.cpu_address, total, disk->speed_id, disk->protocol_major == USB3_MAJOR, out))
             return true;
     }
 
@@ -1221,12 +1313,18 @@ bool xhci_disk_init_locked(xhci_driver_ctx_t* controller, u8 port, xhci_disk_t* 
     xhci_protocol_t protocol = {0};
     u32 portsc;
     u8 speed;
-    if (!xhci_find_protocol(controller, port, &protocol) || protocol.major != USB3_MAJOR ||
-        !xhci_port_ready(controller, port, &portsc, &speed))
+    if (!xhci_find_protocol(controller, port, &protocol) || (protocol.major != USB2_MAJOR && protocol.major != USB3_MAJOR))
+        return false;
+
+    if (protocol.major == USB2_MAJOR && !xhci_reset_usb2_port(controller, port))
+        return false;
+
+    if (!xhci_port_ready(controller, port, &portsc, &speed))
         return false;
 
     disk->controller = controller;
     disk->port_id = port;
+    disk->protocol_major = protocol.major;
     disk->claimed = true;
     xhci_link_disk(controller, disk);
 
@@ -1235,7 +1333,9 @@ bool xhci_disk_init_locked(xhci_driver_ctx_t* controller, u8 port, xhci_disk_t* 
 
     disk->slot_enabled = true;
 
-    bool ok = xhci_allocate_disk_dma(controller, disk) && xhci_address_device(controller, disk, port);
+    bool ok = xhci_allocate_disk_dma(controller, disk) &&
+              xhci_address_device(controller, disk, port);
+
     u8 config_count = 0u;
     xhci_bot_config_t config = {0};
     if (ok)
@@ -1243,13 +1343,13 @@ bool xhci_disk_init_locked(xhci_driver_ctx_t* controller, u8 port, xhci_disk_t* 
              xhci_find_bot_config(controller, disk, config_count, &config) &&
              xhci_allocate_bulk(controller, disk, &config) &&
              xhci_configure_bulk(controller, disk, &config) &&
-             xhci_set_configuration(controller, disk) && xhci_scsi_inquiry(controller, disk);
+             xhci_set_configuration(controller, disk) &&
+             xhci_scsi_inquiry(controller, disk);
 
     u64 last_lba = 0u;
     u32 block_size = 0u;
     if (ok)
-        ok = xhci_scsi_capacity(controller, disk, &last_lba, &block_size) && block_size &&
-             last_lba != (u64)-1 && last_lba + 1u <= (u64)-1 / block_size;
+        ok = xhci_scsi_capacity(controller, disk, &last_lba, &block_size) && block_size && last_lba != (u64)-1 && last_lba + 1u <= (u64)-1 / block_size;
 
     if (ok)
         ok = block_device_init(&disk->block, block_size, last_lba + 1u, &xhci_block_vtable, disk);
