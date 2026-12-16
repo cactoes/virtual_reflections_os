@@ -82,11 +82,11 @@ u64 cpu_bind_interrupt(u32 line, u32 flags, interrupt_handler_t handler) {
     interrupt_handler_t* stored_handlers = handlers[line];
 
     for (u64 i = 0; i < 4; i++) {
-        interrupt_handler_t stored_handler = stored_handlers[i];
-        if (stored_handler.handler != nullptr)
+        interrupt_handler_t* stored_handler = &stored_handlers[i];
+        if (stored_handler->handler != nullptr)
             continue;
 
-        stored_handler = handler;
+        *stored_handler = handler;
 
         u32 hw_flags = 0;
         if (flags & CPU_IRQ_TRIGGER_LEVEL)
