@@ -43,4 +43,7 @@
 #define TOGGLE_MASK(val, mask)      ((val) ^= (mask))
 #define KEEP_MASK(val, mask)        ((val) & (mask))
 
+#define bswap16(num)                ((((num) & 0xff) << 8) | (((num) >> 8) & 0xff))
+#define bswap32(num)                ((((num) & 0xFF) << 24) | ((((num) >> 8) & 0xff) << 16) | ((((num) >> 16) & 0xff) << 8) | (((num) >> 24) & 0xff))
+
 #endif // LIBDEF_H

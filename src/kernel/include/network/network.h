@@ -23,6 +23,7 @@ typedef struct __network_device {
     bool link_up;
 
     u8 mac[6];
+    u32 ip;
 
     const network_device_vtable_t* vtable;
     void* ctx;
