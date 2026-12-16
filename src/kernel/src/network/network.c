@@ -5,6 +5,7 @@
 #include "driver/e1000.h"
 #include "processor/cpu_direct.h"
 
+static spinlock_t network_device_lock;
 static network_device_storage_t* all_network_devices;
 
 bool bind_e1000_device(const pci_device_t* device) {
@@ -39,6 +40,8 @@ bool bind_e1000_device(const pci_device_t* device) {
 }
 
 bool bind_network_devices(dynamic_array_t* pci_devices) {
+    const u64 flags = spinlock_lock_irqsave(&network_device_lock);
+
     bool bounded_any = false;
     for (u64 i = 0; i < pci_devices->size; i++) {
         const pci_device_t* device = dynamic_array_get(pci_devices, i);
@@ -50,6 +53,7 @@ bool bind_network_devices(dynamic_array_t* pci_devices) {
                 bounded_any = true;
     }
 
+    spinlock_unlock_irqrestore(&network_device_lock, flags);
     return bounded_any;
 }
 
