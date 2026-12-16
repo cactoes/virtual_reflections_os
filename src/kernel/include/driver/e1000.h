@@ -96,7 +96,7 @@
 #include "libtype.h"
 #include "libdef.h"
 #include "memory/generic.h"
-#include "network.h"
+#include "network/network.h"
 
 typedef struct __e1000_rdesc {
     u64 buffer_addr;

@@ -288,21 +288,27 @@ bool is_e1000_device(const pci_device_t* device) {
 
 bool e1000_consume_single_packet(void* ctx, u8** data, u64* size) {
     e1000_device_ctx_t* device_ctx = (e1000_device_ctx_t*)ctx;
+    volatile e1000_rdesc_t* ring = (volatile e1000_rdesc_t*)device_ctx->dma_buffer_rdesc_array.cpu_address;
 
     const u32 index = (u32)device_ctx->rx_tail;
-    volatile e1000_rdesc_t* ring = (volatile e1000_rdesc_t*)device_ctx->dma_buffer_rdesc_array.cpu_address;
     volatile e1000_rdesc_t* desc = &ring[index];
 
-    if ((desc->status & E1000_RDESC_STATUS_DONE) == 0)
-        return false;
+    if ((desc->status & E1000_RDESC_STATUS_DONE) == 0) {
+        atomic_store64((u64*)&device_ctx->rx_ready, 0);
+        amd64_membarier();
+
+        if ((desc->status & E1000_RDESC_STATUS_DONE) == 0)
+            return false;
+    }
 
     amd64_membarier();
 
     const u8 status = desc->status;
+    const u8 errors = desc->errors;
     const u64 length = desc->length;
     u8* out_buffer = nullptr;
 
-    if ((status & E1000_RDESC_STATUS_EOP) != 0 && desc->errors == 0 && length > 0 && length <= E1000_BUFFER_SIZE) {
+    if ((status & E1000_RDESC_STATUS_EOP) && errors == 0 && length > 0 && length <= E1000_BUFFER_SIZE) {
         u8* packet = (u8*)device_ctx->dma_buffer_rdesc_buffer_array.cpu_address + ((u64)index * E1000_BUFFER_SIZE);
 
         out_buffer = (u8*)kalloc(length);
@@ -313,17 +319,13 @@ bool e1000_consume_single_packet(void* ctx, u8** data, u64* size) {
     desc->length = 0;
     desc->errors = 0;
     desc->status = 0;
-
     amd64_membarier();
 
     device_ctx->rx_tail = (index + 1u) % E1000_RECEIVE_DESC_COUNT;
     e1000_write_reg(device_ctx, E1000_RDT, index);
 
-    if (!out_buffer)
-        return false;
-
     *data = out_buffer;
-    *size = length;
+    *size = out_buffer ? length : 0;
     return true;
 }
 

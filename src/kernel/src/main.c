@@ -18,7 +18,7 @@
 #include "libio.h"
 #include "libatomic.h"
 #include "filesystem/storage.h"
-#include "network.h"
+#include "network/network.h"
 #include "usb/xhci.h"
 
 typedef struct __splash_image {
@@ -168,30 +168,30 @@ bool load_ramfs(kboot_info_t* kboot_info) {
 
 __noreturn
 static
-void idle_thread_entry() {
+i64 idle_thread_entry(void*) {
     while (true)
         cpu_idle();
 }
 
 static
-void splash_render_thread_entry() {
+i64 splash_render_thread_entry(void*) {
     keep_render_splash_alive = true;
     render_splash_finished = false;
 
     splash_image_t splash_image;
     if (load_splash("/etc/splash.bin", &splash_image)) {
         start_render_splash_loop(&splash_image);
-        return;
+        return 0;
     }
 
     fprintf(stderr, "[\x1b[90msystem\x1b[0m]: failed to load splash\n");
-    return;
+    return -1;
 }
 
 __noreturn
 void virtual_core_entry(cpu_t* core) {
     vthread_t idle_thread;
-    vthread_create_kernel(nullptr, idle_thread_entry, &idle_thread);
+    vthread_create_kernel(nullptr, idle_thread_entry, &idle_thread, nullptr);
 
     vthread_t boot_thread;
     vthread_scheduler_init_local(&boot_thread, &idle_thread);
@@ -243,7 +243,7 @@ void virtual_kernel_entry(kboot_info_t kboot_info) {
     (void)vthread_scheduler_init();
 
     vthread_t idle_thread;
-    (void)vthread_create_kernel(nullptr, idle_thread_entry, &idle_thread);
+    (void)vthread_create_kernel(nullptr, idle_thread_entry, &idle_thread, nullptr);
 
     vthread_t boot_thread;
     (void)vthread_scheduler_init_local(&boot_thread, &idle_thread);
@@ -289,7 +289,7 @@ void virtual_kernel_entry(kboot_info_t kboot_info) {
     u64 start_ms = get_local_timer_ticks();
 
     vthread_t splash_render_thread;
-    if (vthread_create_kernel(nullptr, splash_render_thread_entry, &splash_render_thread))
+    if (vthread_create_kernel(nullptr, splash_render_thread_entry, &splash_render_thread, nullptr))
         (void)vthread_enqueue(&splash_render_thread);
 
     // TODO @since 27/11/2026 -- 23:55

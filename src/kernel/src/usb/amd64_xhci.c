@@ -1422,7 +1422,7 @@ void xhci_interrupt_handler(void* context) {
 }
 
 static
-void xhci_interrupt_worker_entry() {
+i64 xhci_interrupt_worker_entry(void*) {
     for (;;) {
         for (xhci_driver_ctx_t* controller = xhci_controllers; controller; controller = controller->next)
             if (atomic_xchg32(&controller->irq_pending, 0u))
@@ -1430,6 +1430,8 @@ void xhci_interrupt_worker_entry() {
 
         cpu_idle();
     }
+
+    return -1;
 }
 
 static
@@ -1459,7 +1461,7 @@ bool xhci_setup_intx(xhci_driver_ctx_t* controller) {
     controller->irq_gsi = route.gsi;
 
     if (!xhci_worker_started) {
-        if (!vthread_create_kernel(nullptr, xhci_interrupt_worker_entry, &xhci_worker)) {
+        if (!vthread_create_kernel(nullptr, xhci_interrupt_worker_entry, &xhci_worker, nullptr)) {
             (void)cpu_unbind_interrupt(route.gsi, controller->irq_index);
             (void)pci_modify_command(&controller->pci, 0u, PCI_CMD_INTX_DISABLE);
             return false;

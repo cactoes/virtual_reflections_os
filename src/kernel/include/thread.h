@@ -64,7 +64,7 @@ bool vthread_enqueue(vthread_t* thread);
 
 void* vthread_schedule(void* frame);
 bool vthread_scheduler_init_local(vthread_t* initial_thread, vthread_t* idle_thread);
-bool vthread_create_kernel(process_t* process, void* entry, vthread_t* vthread);
+bool vthread_create_kernel(process_t* process, i64(*entry)(void*), vthread_t* vthread, void* ctx);
 bool vthread_create_user(process_t* process, i64(*entry)(void), vthread_t* vthread);
 
 __noreturn

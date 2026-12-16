@@ -11,6 +11,7 @@
 #include "libtype.h"
 #include "libarray.h"
 #include "pcie.h"
+#include "thread.h"
 
 typedef struct __network_device_vtable {
     bool (*packet_ready)(void* ctx);
@@ -34,6 +35,12 @@ struct __network_devices {
     struct __network_devices* next;
 };
 
+typedef struct __network_interface_controller {
+    vthread_t thread;
+} network_interface_controller_t;
+
 bool bind_network_devices(dynamic_array_t* pci_devices);
+
+bool nic_init(network_interface_controller_t* nic);
 
 #endif // NETWORK_H

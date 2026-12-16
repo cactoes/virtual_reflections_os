@@ -64,10 +64,10 @@ void vthread_exit_current(vthread_t* thread) {
 }
 
 static
-void vthread_kernel_entry() {
+void vthread_kernel_entry(void* __function_ptr, void* ctx) {
     cpu_t* cpu = get_current_cpu();
     vthread_t* thread = current_vthread[cpu->id];
-    ((void(*)())thread->entry)();
+    ((i64(*)(void*))thread->entry)(ctx);
     vthread_exit_current(thread);
 }
 
@@ -228,7 +228,7 @@ void* vthread_schedule(void* frame) {
     return next_context;
 }
 
-bool vthread_create_kernel(process_t* process, void* entry, vthread_t* vthread) {
+bool vthread_create_kernel(process_t* process, i64(*entry)(void*), vthread_t* vthread, void* ctx) {
     void* stack_base = kalloc_aligned(VTHREAD_STACK_SIZE, 16);
     if (!stack_base)
         return false;
@@ -238,7 +238,7 @@ bool vthread_create_kernel(process_t* process, void* entry, vthread_t* vthread) 
     u64* top = (u64*)((u64)stack_base + VTHREAD_STACK_SIZE);
 
 #if CPU_ARCHITECTURE == CPU_ARCH_AMD64
-    u64* sp = amd64_insert_kernel_trap_frame(top, vthread_kernel_entry);
+    u64* sp = amd64_insert_kernel_trap_frame(top, vthread_kernel_entry, ctx);
 #else
     u64* sp = top;
 #endif

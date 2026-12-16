@@ -164,7 +164,7 @@ const char* amd64_exception_to_text(u64 code) {
     }
 }
 
-u64* amd64_insert_kernel_trap_frame(u64* stack_top, void* entry) {
+u64* amd64_insert_kernel_trap_frame(u64* stack_top, void* entry, void* ctx) {
     u64 thread_rsp = (u64)stack_top;
 
     *(--stack_top) = 0;
@@ -179,7 +179,14 @@ u64* amd64_insert_kernel_trap_frame(u64* stack_top, void* entry) {
     *(--stack_top) = 0;
     *(--stack_top) = 0;
 
-    for (u32 i = 0; i < 15; i++)
+    *(--stack_top) = 0;
+    *(--stack_top) = 0;
+    *(--stack_top) = 0;
+    *(--stack_top) = 0;
+    *(--stack_top) = (u64)ctx;
+    *(--stack_top) = (u64)entry;
+
+    for (u32 i = 0; i < 9; i++)
         *(--stack_top) = 0;
 
     return stack_top;

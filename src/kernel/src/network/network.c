@@ -1,8 +1,9 @@
-#include "network.h"
+#include "network/network.h"
 #include "memory/generic.h"
 #include "libmem.h"
 #include "io/kterminal.h"
 #include "driver/e1000.h"
+#include "processor/cpu_direct.h"
 
 static network_device_storage_t* all_network_devices;
 
@@ -50,4 +51,40 @@ bool bind_network_devices(dynamic_array_t* pci_devices) {
     }
 
     return bounded_any;
+}
+
+void nic_receive(network_device_t* source, u8* data, u64 size) {
+    (void)source;
+    (void)size;
+    kfree(data);
+}
+
+__noreturn
+static
+i64 nic_worker_entry(void* ctx) {
+    network_interface_controller_t* nic = (network_interface_controller_t*)ctx;
+
+    while (true) {
+        for (network_device_storage_t* current = all_network_devices; current; current = current->next) {
+            network_device_t* device = current->device;
+            if (device->vtable->packet_ready(device->ctx)) {
+                u8* data;
+                u64 size;
+                while (device->vtable->consume_single_packet(device->ctx, &data, &size))
+                    nic_receive(device, data, size);
+
+            }
+        }
+
+        cpu_idle();
+    }
+}
+
+bool nic_init(network_interface_controller_t* nic) {
+    memzero(nic, sizeof(network_interface_controller_t));
+
+    if (!vthread_create_kernel(nullptr, nic_worker_entry, &nic->thread, nic))
+        return false;
+
+    vthread_enqueue(&nic->thread);
 }
