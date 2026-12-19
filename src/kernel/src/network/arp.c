@@ -5,8 +5,8 @@
 #include "network/ethernet.h"
 
 static hashmap_t arp_lookup_table;
+static const u8 broadcast_mac[] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff };
 
-static
 bool insert_arp_entry(arp_entry_t entry) {
     if (arp_lookup_table.capacity == 0)
         if (!hashmap_init(&arp_lookup_table, ARP_MAX_ENTRIES, sizeof(arp_entry_t)))
@@ -18,6 +18,22 @@ bool insert_arp_entry(arp_entry_t entry) {
     return hashmap_insert(&arp_lookup_table, entry.ip, &entry);
 }
 
+bool arp_send(network_device_t* device, u32 ip) {
+    if (!device)
+        return false;
+
+    arp_header_t packet = { 0 };
+    packet.hardware_type = bswap16(ARP_HTYPE_ETHERNET);
+    packet.protocol_type = bswap16(ARP_PTYPE_IPV4);
+    packet.hardware_size = 6;
+    packet.protocol_size = 4;
+    packet.opcode = bswap16(ARP_OP_REQUEST);
+    memcpy(packet.sender_mac, device->mac, 6);
+    packet.sender_ip = bswap32(device->ip);
+    packet.target_ip = bswap32(ip);
+
+    return ethernet_send(device, (u8*)broadcast_mac, ETHERNET_TYPE_ARP, (const u8*)&packet, sizeof(arp_header_t));
+}
 
 bool arp_receive(network_device_t* device, const u8* data, u64 size) {
     if (!device || !data || size < sizeof(arp_header_t))
@@ -42,7 +58,7 @@ bool arp_receive(network_device_t* device, const u8* data, u64 size) {
         memcpy(packet.target_mac, header->sender_mac, 6);
         packet.target_ip = header->sender_ip;
 
-        return ethernet_send(device, header->sender_mac, ETHERNET_TYPE_ARP, (const u8*)&packet, sizeof(arp_header_t));
+        return ethernet_send(device, (u8*)header->sender_mac, ETHERNET_TYPE_ARP, (const u8*)&packet, sizeof(arp_header_t));
     }
 
     if (bswap16(header->opcode) == ARP_OP_REPLY) {

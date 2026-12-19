@@ -1,6 +1,7 @@
 #include "network/ethernet.h"
 #include "network/arp.h"
 #include "libmem.h"
+#include "network/ipv4.h"
 
 static
 bool is_broadcast(const u8* mac) {
@@ -51,7 +52,7 @@ bool ethernet_receive(network_device_t* device, const u8* data, u64 size) {
 
     switch (type) {
         case ETHERNET_TYPE_IPV4:
-            break;
+            return ipv4_receive(device, payload, payload_size);
         case ETHERNET_TYPE_ARP:
             return arp_receive(device, payload, payload_size);
     }

@@ -37,6 +37,8 @@ typedef struct __arp_entry {
     u64 last_updated;
 } arp_entry_t;
 
+bool insert_arp_entry(arp_entry_t entry);
+bool arp_send(network_device_t* device, u32 ip);
 bool arp_receive(network_device_t* device, const u8* data, u64 size);
 bool get_arp_entry(u32 ip, arp_entry_t* entry);
 

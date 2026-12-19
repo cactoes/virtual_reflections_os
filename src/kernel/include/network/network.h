@@ -8,9 +8,14 @@
 #ifndef NETWORK_H
 #define NETWORK_H
 
+// TODO @since 19/12/2026 -- 03:37
+// replace with device mtu
+#define ETHERNET_DEFAULT_MTU 1500
+
+#define TO_IP(a0, a1, a2, a3)   ((((u32)(a0) & 0xff) << 24) | (((u32)(a1) & 0xff) << 16) | (((u32)(a2) & 0xff) << 8) | (((u32)(a3) & 0xff) << 0))
+
 #include "libtype.h"
 #include "libarray.h"
-#include "pcie.h"
 #include "thread.h"
 
 typedef struct __network_device_vtable {
@@ -24,6 +29,8 @@ typedef struct __network_device {
 
     u8 mac[6];
     u32 ip;
+    u32 subnet_mask;
+    u32 gateway;
 
     const network_device_vtable_t* vtable;
     void* ctx;
