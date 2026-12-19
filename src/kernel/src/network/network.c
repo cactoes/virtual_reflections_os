@@ -65,6 +65,13 @@ void nic_receive(network_device_t* source, u8* data, u64 size) {
     nic_destroy_packet(data, size);
 }
 
+bool nic_send(network_device_t* source, u8* data, u64 size) {
+    if (!source || !data || !source->link_up)
+        return false;
+
+    return source->vtable->send_single_packet(source->ctx, data, size);
+}
+
 __noreturn
 static
 i64 nic_worker_entry(void* ctx) {

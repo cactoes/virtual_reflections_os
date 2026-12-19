@@ -2,6 +2,7 @@
 #include "libmap.h"
 #include "libmem.h"
 #include "timer.h"
+#include "network/ethernet.h"
 
 static hashmap_t arp_lookup_table;
 
@@ -30,16 +31,26 @@ bool arp_receive(network_device_t* device, const u8* data, u64 size) {
         return false;
 
     if (bswap16(header->opcode) == ARP_OP_REQUEST && bswap32(header->target_ip) == device->ip && device->ip != 0) {
-        // TODO @since 16/12/2026 -- 20:37
-        // respond with own mac
-        return false;
+        arp_header_t packet = { 0 };
+        packet.hardware_type = bswap16(ARP_HTYPE_ETHERNET);
+        packet.protocol_type = bswap16(ARP_PTYPE_IPV4);
+        packet.hardware_size = 6;
+        packet.protocol_size = 4;
+        packet.opcode = bswap16(ARP_OP_REPLY);
+        memcpy(packet.sender_mac, device->mac, 6);
+        packet.sender_ip = bswap32(device->ip);
+        memcpy(packet.target_mac, header->sender_mac, 6);
+        packet.target_ip = header->sender_ip;
+
+        return ethernet_send(device, header->sender_mac, ETHERNET_TYPE_ARP, (const u8*)&packet, sizeof(arp_header_t));
     }
 
     if (bswap16(header->opcode) == ARP_OP_REPLY) {
-        arp_entry_t entry;
+        arp_entry_t entry = { 0 };
         entry.ip = bswap32(header->sender_ip);
         memcpy(entry.mac, header->sender_mac, 6);
         entry.last_updated = get_local_timer_ticks();
+
         return insert_arp_entry(entry);
     }
 

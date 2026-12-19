@@ -25,6 +25,7 @@ typedef struct __ethernet_header {
     u16 type;
 } __packed ethernet_header_t;
 
+bool ethernet_send(network_device_t* device, u8 mac[6], u16 type, const u8* data, u64 size);
 bool ethernet_receive(network_device_t* device, const u8* data, u64 size);
 
 #endif // ETHERNET_H

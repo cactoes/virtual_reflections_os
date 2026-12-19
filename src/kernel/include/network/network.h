@@ -42,6 +42,7 @@ typedef struct __network_interface_controller {
 
 bool bind_network_devices(dynamic_array_t* pci_devices);
 
+bool nic_send(network_device_t* source, u8* data, u64 size);
 bool nic_init(network_interface_controller_t* nic);
 
 #endif // NETWORK_H

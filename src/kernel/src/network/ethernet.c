@@ -11,6 +11,29 @@ bool is_broadcast(const u8* mac) {
     return true;
 }
 
+bool ethernet_send(network_device_t* device, u8 mac[6], u16 type, const u8* data, u64 size) {
+    if (!device || size > ETHERNET_MAX_FRAME || !data)
+        return false;
+
+    const u64 frame_size = sizeof(ethernet_header_t) + size;
+    void* frame = kalloc(frame_size);
+    if (!frame)
+        return false;
+
+    ethernet_header_t* header = (ethernet_header_t*)frame;
+    memcpy(header->dst, mac, 6);
+    memcpy(header->src, device->mac, 6);
+    header->type = bswap16(type);
+
+    if (size != 0)
+        memcpy(frame + sizeof(ethernet_header_t), data, size);
+
+    bool result = nic_send(device, frame, frame_size);
+    kfree(frame);
+
+    return result;
+}
+
 bool ethernet_receive(network_device_t* device, const u8* data, u64 size) {
     if (!device || size <= sizeof(ethernet_header_t) || size > ETHERNET_MAX_FRAME || !data)
         return false;
